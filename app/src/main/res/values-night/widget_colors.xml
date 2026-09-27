@@ -2,11 +2,9 @@
 <resources>
     <color name="widget_background">#16181A</color>
     <color name="widget_border">#33363A</color>
-    <color name="widget_accent">#3ADBC4</color>
     <color name="widget_text_primary">#E4E6E5</color>
     <color name="widget_text_secondary">#9CA1A0</color>
     <color name="widget_status_background">#2A2E30</color>
-    <color name="widget_status_text">#6FEADD</color>
     <color name="widget_item_background">#232628</color>
     <color name="widget_divider">#2C2F32</color>
 
@@ -20,8 +18,6 @@
     <color name="widget_frosted_item_border">#33FFFFFF</color>
     <color name="widget_frosted_status_background">#CC2A2E30</color>
     <color name="widget_frosted_status_border">#4DFFFFFF</color>
-    <color name="widget_frosted_status_text">#8CF0E4</color>
-    <color name="widget_frosted_accent">#4FE3CD</color>
     <color name="widget_frosted_text_primary">#F2F4F3</color>
     <color name="widget_frosted_text_secondary">#CBCDCD</color>
 </resources>

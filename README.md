@@ -1,4 +1,4 @@
-# JaySay 课程表 v3.4.36
+# JaySay 课程表 v3.4.37
 
 一款本地优先的 Android 课程表应用，支持 Excel/文本导入、多课表管理、日程列表、课程提醒、桌面小组件、日历导出、加密备份和历史恢复。
 
@@ -64,7 +64,7 @@ Windows 中文路径下不要通过 `org.gradle.jvmargs` 强制覆盖整个 Grad
 - Android 系统云备份和设备迁移均排除应用数据；换机请使用应用内“导出完整备份”。
 - 请勿在 Issue、日志或提交中上传真实课表、完整备份、签名密钥或本机路径。
 
-当前版本：`3.4.36`（versionCode 156）；已公开脱敏发布，历史版本见 [GitHub Releases](https://github.com/JAYSAYlil/JaySayCourseTable/releases)。
+当前版本：`3.4.37`（versionCode 157）；修复桌面小组件在切换系统深浅色后主题色滞留的问题。历史版本见 [GitHub Releases](https://github.com/JAYSAYlil/JaySayCourseTable/releases)。
 
 ## 自动化测试策略
 
@@ -75,7 +75,7 @@ Windows 中文路径下不要通过 `org.gradle.jvmargs` 强制覆盖整个 Grad
 
 ## 下载
 
-v3.4.36 签名 APK、版本说明和 SHA-256 校验值请从 [GitHub Release v3.4.36](https://github.com/JAYSAYlil/JaySayCourseTable/releases/tag/v3.4.36) 获取。
+v3.4.37 签名 APK、版本说明和 SHA-256 校验值请从 [GitHub Release v3.4.37](https://github.com/JAYSAYlil/JaySayCourseTable/releases/tag/v3.4.37) 获取。
 
 版本变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 后续维护、数据格式和发布检查见 [docs/MAINTENANCE.md](docs/MAINTENANCE.md)。

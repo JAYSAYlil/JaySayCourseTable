@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_accent_teal">#FF6FEADD</color>
+    <color name="widget_accent_blue">#FFAECBFA</color>
+    <color name="widget_accent_indigo">#FFC5CBFF</color>
+    <color name="widget_accent_violet">#FFE3D0FB</color>
+    <color name="widget_accent_pink">#FFFFC9DA</color>
+    <color name="widget_accent_orange">#FFFFD3A3</color>
+    <color name="widget_accent_green">#FFA9E5AC</color>
+    <color name="widget_accent_graphite">#FFC6D8E1</color>
+</resources>
