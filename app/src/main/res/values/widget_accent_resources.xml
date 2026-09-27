@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <attr name="widgetAccentText" format="color" />
+    <color name="widget_accent_teal">#FF0B6E64</color>
+    <color name="widget_accent_blue">#FF0D47A1</color>
+    <color name="widget_accent_indigo">#FF283593</color>
+    <color name="widget_accent_violet">#FF552B8A</color>
+    <color name="widget_accent_pink">#FF8E1144</color>
+    <color name="widget_accent_orange">#FF8A3F00</color>
+    <color name="widget_accent_green">#FF1B5E20</color>
+    <color name="widget_accent_graphite">#FF2A3B44</color>
+
+    <style name="WidgetAccentTeal"><item name="widgetAccentText">@color/widget_accent_teal</item></style>
+    <style name="WidgetAccentBlue"><item name="widgetAccentText">@color/widget_accent_blue</item></style>
+    <style name="WidgetAccentIndigo"><item name="widgetAccentText">@color/widget_accent_indigo</item></style>
+    <style name="WidgetAccentViolet"><item name="widgetAccentText">@color/widget_accent_violet</item></style>
+    <style name="WidgetAccentPink"><item name="widgetAccentText">@color/widget_accent_pink</item></style>
+    <style name="WidgetAccentOrange"><item name="widgetAccentText">@color/widget_accent_orange</item></style>
+    <style name="WidgetAccentGreen"><item name="widgetAccentText">@color/widget_accent_green</item></style>
+    <style name="WidgetAccentGraphite"><item name="widgetAccentText">@color/widget_accent_graphite</item></style>
+</resources>

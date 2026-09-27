@@ -8,6 +8,7 @@ import android.widget.RemoteViewsService
 import androidx.annotation.LayoutRes
 import com.jaysay.coursetable.R
 import com.jaysay.coursetable.data.reminder.ReminderScheduler
+import com.jaysay.coursetable.data.preferences.ThemeAccent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import java.time.LocalDate
@@ -22,7 +23,7 @@ class CourseWidgetRemoteViewsService : RemoteViewsService() {
         CourseWidgetRemoteViewsFactory(applicationContext, intent)
 }
 
-private class CourseWidgetRemoteViewsFactory(
+internal class CourseWidgetRemoteViewsFactory(
     private val context: Context,
     intent: Intent
 ) : RemoteViewsService.RemoteViewsFactory {
@@ -31,8 +32,8 @@ private class CourseWidgetRemoteViewsFactory(
         WidgetWidthMode.valueOf(intent.getStringExtra(CourseWidgetProvider.EXTRA_WIDTH_MODE).orEmpty())
     }.getOrDefault(WidgetWidthMode.COMPACT)
     private val variant = WidgetVariant.fromTag(intent.getStringExtra(CourseWidgetProvider.EXTRA_VARIANT))
-    /** 0 表示 Provider 没传（服务被系统单独拉起）：下面在同一轮 IO 里按偏好补齐，不沿用布局默认色。 */
-    private var accentColor = intent.getIntExtra(CourseWidgetProvider.EXTRA_ACCENT, 0)
+    /** 每次刷新都从偏好重读，服务重用时也不会沿用旧强调色。 */
+    private var accent = ThemeAccent.TEAL
     private var date: LocalDate = LocalDate.now().plusDays(dayOffset.toLong())
     private var rows: List<WidgetCourseRow> = emptyList()
 
@@ -41,7 +42,7 @@ private class CourseWidgetRemoteViewsFactory(
     override fun onDataSetChanged() {
         date = LocalDate.now().plusDays(dayOffset.toLong())
         rows = runBlocking(Dispatchers.IO) {
-            if (accentColor == 0) accentColor = WidgetAccent.textColorOf(context)
+            accent = WidgetAccent.accentOf(context)
             WidgetScheduleLoader.loadActive(context)?.let { active ->
                 val afterMinute = if (dayOffset == 0) {
                     LocalTime.now().let { it.hour * 60 + it.minute }
@@ -64,15 +65,14 @@ private class CourseWidgetRemoteViewsFactory(
 
     override fun getViewAt(position: Int): RemoteViews? {
         val row = rows.getOrNull(position) ?: return null
-        // 0 只可能是强调色尚未换算出来，交给条目沿用布局默认色，避免把文字涂成透明。
         return WidgetCourseItemViews.create(
-            context, row, widthMode, variant.itemLayoutRes, accentColor.takeIf { it != 0 }
+            context, row, widthMode, variant.itemLayoutForAccent(accent), accent
         )
     }
 
     override fun getLoadingView(): RemoteViews? = null
 
-    override fun getViewTypeCount(): Int = 1
+    override fun getViewTypeCount(): Int = ThemeAccent.entries.size
 
     override fun getItemId(position: Int): Long =
         rows.getOrNull(position)?.stableId(date) ?: position.toLong()
@@ -90,11 +90,10 @@ internal object WidgetCourseItemViews {
         row: WidgetCourseRow,
         widthMode: WidgetWidthMode,
         @LayoutRes itemLayoutRes: Int,
-        accentColor: Int? = null
+        accent: ThemeAccent
     ): RemoteViews =
         RemoteViews(context.packageName, itemLayoutRes).apply {
-            // 条目时间用主题色；没拿到偏好时保留布局里的默认色。
-            accentColor?.let { setTextColor(R.id.widget_item_time, it) }
+            WidgetAccent.applyItem(this, accent)
             setTextViewText(R.id.widget_item_time, row.timeLabel)
             setTextViewText(R.id.widget_item_course_name, row.courseName)
             setTextViewText(R.id.widget_item_classroom, "教室 · ${row.classroom}")

@@ -1,6 +1,7 @@
 package com.jaysay.coursetable.widget
 
 import android.content.Context
+import android.content.res.Configuration
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -43,13 +44,13 @@ class WidgetVariantLayoutTest {
 
     @Test
     fun accentColorReachesEveryAccentTextInTheWidget() {
-        val accent = WidgetAccent.textColor(ThemeAccent.PINK, night = false)
+        val accent = WidgetAccent.textColor(ThemeAccent.PINK, night = isNight(context))
         assertTrue(
             "非默认主题色必须与默认青绿不同",
             accent != WidgetAccent.textColor(ThemeAccent.TEAL, night = false)
         )
-        val views = RemoteViews(context.packageName, WidgetVariant.SOLID.layoutRes)
-        WidgetAccent.apply(views, accent)
+        val views = RemoteViews(context.packageName, WidgetVariant.SOLID.layoutForAccent(ThemeAccent.PINK))
+        WidgetAccent.applyHeader(views, ThemeAccent.PINK)
         val inflated = views.apply(context, FrameLayout(context))
         assertEquals(accent, inflated.findViewById<TextView>(R.id.widget_weekday).currentTextColor)
         assertEquals(accent, inflated.findViewById<TextView>(R.id.widget_today_title).currentTextColor)
@@ -58,10 +59,14 @@ class WidgetVariantLayoutTest {
 
     @Test
     fun accentColorReachesTheCourseItemTimeLabel() {
-        val accent = WidgetAccent.textColor(ThemeAccent.VIOLET, night = true)
+        val accent = WidgetAccent.textColor(ThemeAccent.VIOLET, night = isNight(context))
         val row = WidgetCourseRow(0, "series", "示例课程", "示例教室", "示例教师", "08:00–09:35")
         val item = WidgetCourseItemViews.create(
-            context, row, WidgetWidthMode.EXPANDED, WidgetVariant.FROSTED.itemLayoutRes, accent
+            context,
+            row,
+            WidgetWidthMode.EXPANDED,
+            WidgetVariant.FROSTED.itemLayoutForAccent(ThemeAccent.VIOLET),
+            ThemeAccent.VIOLET
         ).apply(context, FrameLayout(context))
         assertEquals(accent, item.findViewById<TextView>(R.id.widget_item_time).currentTextColor)
     }
@@ -80,6 +85,13 @@ class WidgetVariantLayoutTest {
     fun frostedCourseItemsUseTheirOwnLayout() {
         assertEquals(idsOf(WidgetVariant.SOLID.itemLayoutRes), idsOf(WidgetVariant.FROSTED.itemLayoutRes))
         val item = LayoutInflater.from(context).inflate(WidgetVariant.FROSTED.itemLayoutRes, null)
-        assertNotNull("课程条目必须有毛玻璃背景", item.background)
+        assertNotNull(
+            "课程条目必须有毛玻璃背景",
+            item.findViewById<View>(R.id.widget_item_root).background
+        )
     }
+
+    private fun isNight(context: Context): Boolean =
+        (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
 }

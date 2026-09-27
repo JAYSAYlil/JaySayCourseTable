@@ -2,6 +2,7 @@ package com.jaysay.coursetable.widget
 
 import androidx.annotation.LayoutRes
 import com.jaysay.coursetable.R
+import com.jaysay.coursetable.data.preferences.ThemeAccent
 
 /**
  * 小组件材质变体：只决定用哪套布局与背景资源。
@@ -24,5 +25,53 @@ internal enum class WidgetVariant(
     companion object {
         /** 标记缺失或未知时一律回退实心材质，保证服务被单独拉起时行为不变。 */
         fun fromTag(tag: String?): WidgetVariant = entries.firstOrNull { it.tag == tag } ?: SOLID
+    }
+
+    @LayoutRes
+    fun layoutForAccent(accent: ThemeAccent): Int = when (this) {
+        SOLID -> when (accent) {
+            ThemeAccent.TEAL -> R.layout.widget_course_teal
+            ThemeAccent.BLUE -> R.layout.widget_course_blue
+            ThemeAccent.INDIGO -> R.layout.widget_course_indigo
+            ThemeAccent.VIOLET -> R.layout.widget_course_violet
+            ThemeAccent.PINK -> R.layout.widget_course_pink
+            ThemeAccent.ORANGE -> R.layout.widget_course_orange
+            ThemeAccent.GREEN -> R.layout.widget_course_green
+            ThemeAccent.GRAPHITE -> R.layout.widget_course_graphite
+        }
+        FROSTED -> when (accent) {
+            ThemeAccent.TEAL -> R.layout.widget_course_frosted_teal
+            ThemeAccent.BLUE -> R.layout.widget_course_frosted_blue
+            ThemeAccent.INDIGO -> R.layout.widget_course_frosted_indigo
+            ThemeAccent.VIOLET -> R.layout.widget_course_frosted_violet
+            ThemeAccent.PINK -> R.layout.widget_course_frosted_pink
+            ThemeAccent.ORANGE -> R.layout.widget_course_frosted_orange
+            ThemeAccent.GREEN -> R.layout.widget_course_frosted_green
+            ThemeAccent.GRAPHITE -> R.layout.widget_course_frosted_graphite
+        }
+    }
+
+    @LayoutRes
+    fun itemLayoutForAccent(accent: ThemeAccent): Int = when (this) {
+        SOLID -> when (accent) {
+            ThemeAccent.TEAL -> R.layout.widget_course_item_teal
+            ThemeAccent.BLUE -> R.layout.widget_course_item_blue
+            ThemeAccent.INDIGO -> R.layout.widget_course_item_indigo
+            ThemeAccent.VIOLET -> R.layout.widget_course_item_violet
+            ThemeAccent.PINK -> R.layout.widget_course_item_pink
+            ThemeAccent.ORANGE -> R.layout.widget_course_item_orange
+            ThemeAccent.GREEN -> R.layout.widget_course_item_green
+            ThemeAccent.GRAPHITE -> R.layout.widget_course_item_graphite
+        }
+        FROSTED -> when (accent) {
+            ThemeAccent.TEAL -> R.layout.widget_course_item_frosted_teal
+            ThemeAccent.BLUE -> R.layout.widget_course_item_frosted_blue
+            ThemeAccent.INDIGO -> R.layout.widget_course_item_frosted_indigo
+            ThemeAccent.VIOLET -> R.layout.widget_course_item_frosted_violet
+            ThemeAccent.PINK -> R.layout.widget_course_item_frosted_pink
+            ThemeAccent.ORANGE -> R.layout.widget_course_item_frosted_orange
+            ThemeAccent.GREEN -> R.layout.widget_course_item_frosted_green
+            ThemeAccent.GRAPHITE -> R.layout.widget_course_item_frosted_graphite
+        }
     }
 }
