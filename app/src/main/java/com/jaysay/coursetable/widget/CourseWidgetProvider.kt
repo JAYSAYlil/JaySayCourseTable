@@ -7,8 +7,11 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.util.SizeF
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import androidx.annotation.RequiresApi
@@ -28,8 +31,9 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.Calendar
+import kotlin.math.roundToInt
 
-/** 桌面小组件：两行高，按 3/4/5 列宽自适应显示今日或今日+明日课程。 */
+/** 桌面小组件：支持双向自由拉伸，按宽高档位自适应单行横幅、紧凑双行与多行展开布局。 */
 open class CourseWidgetProvider : AppWidgetProvider() {
 
     /**
@@ -67,7 +71,22 @@ open class CourseWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle
     ) {
-        onUpdate(context, appWidgetManager, intArrayOf(appWidgetId))
+        val optionsSnapshot = Bundle(newOptions)
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                runCatching {
+                    updateWidgets(
+                        context = context,
+                        appWidgetManager = appWidgetManager,
+                        appWidgetIds = intArrayOf(appWidgetId),
+                        overrideOptions = mapOf(appWidgetId to optionsSnapshot)
+                    )
+                }.onFailure { ServiceStatusStore.record(context, "widget", false) }
+            } finally {
+                pendingResult.finish()
+            }
+        }
     }
 
     override fun onEnabled(context: Context) {
@@ -82,11 +101,12 @@ open class CourseWidgetProvider : AppWidgetProvider() {
     private suspend fun updateWidgets(
         context: Context,
         appWidgetManager: AppWidgetManager,
-        appWidgetIds: IntArray
+        appWidgetIds: IntArray,
+        overrideOptions: Map<Int, Bundle> = emptyMap()
     ) {
         if (appWidgetIds.isEmpty()) return
         val active = WidgetScheduleLoader.loadActive(context)
-        // 小组件按强调色选主题包装布局；文字色由宿主配置解析values/values-night。
+        // 小组件按强调色选主题包装布局；文字色由宿主配置解析 values/values-night。
         val accent = WidgetAccent.accentOf(context)
         val today = LocalDate.now()
         val tomorrow = today.plusDays(1)
@@ -110,33 +130,164 @@ open class CourseWidgetProvider : AppWidgetProvider() {
             )
         }
 
+        val isLandscape =
+            context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
         appWidgetIds.forEach { widgetId ->
-            val options = appWidgetManager.getAppWidgetOptions(widgetId)
-            val widthMode = WidgetWidthMode.fromMinWidth(
-                options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, WidgetWidthMode.COMPACT.referenceWidthDp)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val responsiveViews = buildModernResponsiveRemoteViews(
+                    context = context,
+                    widgetId = widgetId,
+                    active = active,
+                    today = today,
+                    tomorrow = tomorrow,
+                    todaySchedule = todaySchedule,
+                    tomorrowSchedule = tomorrowSchedule,
+                    accent = accent
+                )
+                appWidgetManager.updateAppWidget(widgetId, responsiveViews)
+            } else {
+                val storedOptions = appWidgetManager.getAppWidgetOptions(widgetId)
+                val mergedOptions = Bundle(storedOptions).apply {
+                    overrideOptions[widgetId]?.let { putAll(it) }
+                }
+                val (widthMode, heightMode) = WidgetSizeResolver.resolveModes(
+                    minWidthDp = mergedOptions.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0),
+                    maxWidthDp = mergedOptions.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 0),
+                    minHeightDp = mergedOptions.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0),
+                    maxHeightDp = mergedOptions.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0),
+                    isLandscape = isLandscape
+                )
+                val views = buildSizedRemoteViews(
+                    context = context,
+                    widgetId = widgetId,
+                    widthMode = widthMode,
+                    heightMode = heightMode,
+                    active = active,
+                    today = today,
+                    tomorrow = tomorrow,
+                    todaySchedule = todaySchedule,
+                    tomorrowSchedule = tomorrowSchedule,
+                    accent = accent
+                )
+                appWidgetManager.updateAppWidget(widgetId, views)
+                notifyLegacyCollectionChanged(appWidgetManager, widgetId, R.id.widget_today_list)
+                if (widthMode != WidgetWidthMode.COMPACT) {
+                    notifyLegacyCollectionChanged(appWidgetManager, widgetId, R.id.widget_tomorrow_list)
+                }
+            }
+        }
+        scheduleNextRefresh(context, agenda, javaClass)
+        ServiceStatusStore.record(context, "widget", true)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private fun buildModernResponsiveRemoteViews(
+        context: Context,
+        widgetId: Int,
+        active: WidgetActiveTable?,
+        today: LocalDate,
+        tomorrow: LocalDate,
+        todaySchedule: WidgetDaySchedule?,
+        tomorrowSchedule: WidgetDaySchedule?,
+        accent: ThemeAccent
+    ): RemoteViews {
+        val sizeMap = linkedMapOf<SizeF, RemoteViews>()
+        for ((widthMode, heightMode, sizePair) in WidgetSizeResolver.cartesianBreakpoints()) {
+            sizeMap[SizeF(sizePair.first, sizePair.second)] = buildSizedRemoteViews(
+                context = context,
+                widgetId = widgetId,
+                widthMode = widthMode,
+                heightMode = heightMode,
+                active = active,
+                today = today,
+                tomorrow = tomorrow,
+                todaySchedule = todaySchedule,
+                tomorrowSchedule = tomorrowSchedule,
+                accent = accent
             )
-            val views = RemoteViews(context.packageName, variant.layoutForAccent(accent))
-            WidgetAccent.applyHeader(views, accent)
-            // 课表名与日期同行显示（“8月27日 · 课表名”），不额外占用列表高度；
-            // 无课表或名称为空时只显示日期。
-            val dateText = "${today.monthValue}月${today.dayOfMonth}日"
-            val tableName = WidgetCalendarPresentation.tableNameLabel(active?.table?.name)
-            views.setTextViewText(
-                R.id.widget_date,
-                if (tableName.isEmpty()) dateText else "$dateText · $tableName"
-            )
-            val weekday = "星期${TimeUtils.getDayName(today.dayOfWeek.value).removePrefix("周")}"
-            val headerBadge = WidgetCalendarPresentation.headerBadge(weekday, todaySchedule)
-            views.setTextViewText(
-                R.id.widget_weekday,
-                headerBadge
-            )
-            views.setContentDescription(
-                R.id.widget_header,
-                listOf(dateText, tableName.ifEmpty { null }, headerBadge)
-                    .filterNotNull()
-                    .joinToString("，")
-            )
+        }
+        return RemoteViews(sizeMap)
+    }
+
+    private fun buildSizedRemoteViews(
+        context: Context,
+        widgetId: Int,
+        widthMode: WidgetWidthMode,
+        heightMode: WidgetHeightMode,
+        active: WidgetActiveTable?,
+        today: LocalDate,
+        tomorrow: LocalDate,
+        todaySchedule: WidgetDaySchedule?,
+        tomorrowSchedule: WidgetDaySchedule?,
+        accent: ThemeAccent
+    ): RemoteViews {
+        val spec = WidgetLayoutSpecs.specFor(widthMode, heightMode)
+        val views = RemoteViews(context.packageName, variant.layoutForAccent(accent))
+        WidgetAccent.applyHeader(views, accent)
+
+        views.setViewPadding(
+            R.id.widget_root,
+            dpToPx(context, spec.rootPadding.start),
+            dpToPx(context, spec.rootPadding.top),
+            dpToPx(context, spec.rootPadding.end),
+            dpToPx(context, spec.rootPadding.bottom)
+        )
+        views.setViewPadding(
+            R.id.widget_header,
+            0,
+            0,
+            0,
+            dpToPx(context, spec.headerBottomPaddingDp)
+        )
+
+        // 课表名与日期同行显示（“8月27日 · 课表名”），无课表或名称为空时只显示日期。
+        val dateText = "${today.monthValue}月${today.dayOfMonth}日"
+        val tableName = WidgetCalendarPresentation.tableNameLabel(active?.table?.name)
+        views.setTextViewText(
+            R.id.widget_date,
+            if (tableName.isEmpty()) dateText else "$dateText · $tableName"
+        )
+        views.setTextViewTextSize(R.id.widget_date, TypedValue.COMPLEX_UNIT_SP, spec.dateTextSizeSp)
+
+        val shortDayName = TimeUtils.getDayName(today.dayOfWeek.value).removePrefix("周")
+        val weekday = if (spec.useShortWeekdayLabel) "周$shortDayName" else "星期$shortDayName"
+        val headerBadge = WidgetCalendarPresentation.headerBadge(weekday, todaySchedule)
+        views.setTextViewText(R.id.widget_weekday, headerBadge)
+        views.setTextViewTextSize(R.id.widget_weekday, TypedValue.COMPLEX_UNIT_SP, spec.weekdayTextSizeSp)
+        views.setViewPadding(
+            R.id.widget_weekday,
+            dpToPx(context, spec.weekdayPadding.start),
+            dpToPx(context, spec.weekdayPadding.top),
+            dpToPx(context, spec.weekdayPadding.end),
+            dpToPx(context, spec.weekdayPadding.bottom)
+        )
+        views.setContentDescription(
+            R.id.widget_header,
+            listOf(dateText, tableName.ifEmpty { null }, headerBadge)
+                .filterNotNull()
+                .joinToString("，")
+        )
+
+        views.setViewVisibility(
+            R.id.widget_header_divider,
+            if (spec.showHeaderDivider) View.VISIBLE else View.GONE
+        )
+        views.setViewPadding(
+            R.id.widget_columns,
+            0,
+            dpToPx(context, spec.columnsTopPaddingDp),
+            0,
+            0
+        )
+
+        val titleVisibility = if (spec.showColumnTitles) View.VISIBLE else View.GONE
+        views.setViewVisibility(R.id.widget_today_title, titleVisibility)
+        views.setViewVisibility(R.id.widget_tomorrow_title, titleVisibility)
+        if (spec.showColumnTitles) {
+            val titleBottomPx = dpToPx(context, spec.columnTitleBottomPaddingDp)
+            views.setViewPadding(R.id.widget_today_title, 0, 0, 0, titleBottomPx)
+            views.setViewPadding(R.id.widget_tomorrow_title, 0, 0, 0, titleBottomPx)
             views.setTextViewText(
                 R.id.widget_today_title,
                 WidgetCalendarPresentation.sectionTitle(
@@ -149,56 +300,69 @@ open class CourseWidgetProvider : AppWidgetProvider() {
                     "明日课程", tomorrow, tomorrowSchedule?.courses?.size ?: 0, widthMode, tomorrowSchedule
                 )
             )
-            views.setTextViewText(
-                R.id.widget_today_empty,
-                if (active == null) "暂无课表数据\n点击打开应用"
-                else WidgetCalendarPresentation.emptyText("今日无课", todaySchedule)
-            )
-            views.setTextViewText(
-                R.id.widget_tomorrow_empty,
-                WidgetCalendarPresentation.emptyText("明日无课", tomorrowSchedule)
-            )
-
-            val showTomorrow = widthMode != WidgetWidthMode.COMPACT
-            views.setViewVisibility(R.id.widget_tomorrow_column, if (showTomorrow) View.VISIBLE else View.GONE)
-            views.setViewVisibility(R.id.widget_column_divider, if (showTomorrow) View.VISIBLE else View.GONE)
-            bindCourseList(
-                context, views, widgetId, R.id.widget_today_list, R.id.widget_today_empty,
-                dayOffset = 0, widthMode = widthMode, schedule = todaySchedule, accent = accent
-            )
-            if (showTomorrow) {
-                bindCourseList(
-                    context,
-                    views,
-                    widgetId,
-                    R.id.widget_tomorrow_list,
-                    R.id.widget_tomorrow_empty,
-                    1,
-                    widthMode,
-                    tomorrowSchedule,
-                    accent
-                )
-            }
-
-            val openApp = PendingIntent.getActivity(
-                context,
-                widgetId,
-                Intent(context, MainActivity::class.java),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            views.setOnClickPendingIntent(R.id.widget_header, openApp)
-            views.setOnClickPendingIntent(R.id.widget_today_empty, openApp)
-            views.setOnClickPendingIntent(R.id.widget_tomorrow_empty, openApp)
-            appWidgetManager.updateAppWidget(widgetId, views)
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-                notifyLegacyCollectionChanged(appWidgetManager, widgetId, R.id.widget_today_list)
-                if (showTomorrow) {
-                    notifyLegacyCollectionChanged(appWidgetManager, widgetId, R.id.widget_tomorrow_list)
-                }
-            }
         }
-        scheduleNextRefresh(context, agenda, javaClass)
-        ServiceStatusStore.record(context, "widget", true)
+
+        val todayEmptyText = if (heightMode == WidgetHeightMode.COMPACT) {
+            if (active == null) "暂无课表 · 点击打开"
+            else WidgetCalendarPresentation.compactEmptyText("今日", "今日无课", todaySchedule)
+        } else {
+            if (active == null) "暂无课表数据\n点击打开应用"
+            else WidgetCalendarPresentation.emptyText("今日无课", todaySchedule)
+        }
+        val tomorrowEmptyText = if (heightMode == WidgetHeightMode.COMPACT) {
+            WidgetCalendarPresentation.compactEmptyText("明日", "明日无课", tomorrowSchedule)
+        } else {
+            WidgetCalendarPresentation.emptyText("明日无课", tomorrowSchedule)
+        }
+        views.setTextViewText(R.id.widget_today_empty, todayEmptyText)
+        views.setTextViewTextSize(R.id.widget_today_empty, TypedValue.COMPLEX_UNIT_SP, spec.emptyTextSizeSp)
+        views.setTextViewText(R.id.widget_tomorrow_empty, tomorrowEmptyText)
+        views.setTextViewTextSize(R.id.widget_tomorrow_empty, TypedValue.COMPLEX_UNIT_SP, spec.emptyTextSizeSp)
+
+        val showTomorrow = spec.showTomorrowColumn
+        views.setViewVisibility(R.id.widget_tomorrow_column, if (showTomorrow) View.VISIBLE else View.GONE)
+        views.setViewVisibility(R.id.widget_column_divider, if (showTomorrow) View.VISIBLE else View.GONE)
+
+        val useDayPrefix = heightMode == WidgetHeightMode.COMPACT && showTomorrow
+        bindCourseList(
+            context = context,
+            views = views,
+            widgetId = widgetId,
+            listId = R.id.widget_today_list,
+            emptyId = R.id.widget_today_empty,
+            dayOffset = 0,
+            widthMode = widthMode,
+            heightMode = heightMode,
+            dayPrefix = if (useDayPrefix) "今日" else null,
+            schedule = todaySchedule,
+            accent = accent
+        )
+        if (showTomorrow) {
+            bindCourseList(
+                context = context,
+                views = views,
+                widgetId = widgetId,
+                listId = R.id.widget_tomorrow_list,
+                emptyId = R.id.widget_tomorrow_empty,
+                dayOffset = 1,
+                widthMode = widthMode,
+                heightMode = heightMode,
+                dayPrefix = if (useDayPrefix) "明日" else null,
+                schedule = tomorrowSchedule,
+                accent = accent
+            )
+        }
+
+        val openApp = PendingIntent.getActivity(
+            context,
+            widgetId,
+            Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        views.setOnClickPendingIntent(R.id.widget_header, openApp)
+        views.setOnClickPendingIntent(R.id.widget_today_empty, openApp)
+        views.setOnClickPendingIntent(R.id.widget_tomorrow_empty, openApp)
+        return views
     }
 
     private fun bindCourseList(
@@ -209,13 +373,15 @@ open class CourseWidgetProvider : AppWidgetProvider() {
         emptyId: Int,
         dayOffset: Int,
         widthMode: WidgetWidthMode,
+        heightMode: WidgetHeightMode,
+        dayPrefix: String?,
         schedule: WidgetDaySchedule?,
         accent: ThemeAccent
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            bindModernCollection(context, views, listId, schedule, widthMode, accent)
+            bindModernCollection(context, views, listId, schedule, widthMode, heightMode, dayPrefix, accent)
         } else {
-            bindLegacyCollection(context, views, widgetId, listId, dayOffset, widthMode)
+            bindLegacyCollection(context, views, widgetId, listId, dayOffset, widthMode, heightMode)
         }
         views.setEmptyView(listId, emptyId)
         val mutableFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
@@ -235,15 +401,17 @@ open class CourseWidgetProvider : AppWidgetProvider() {
         widgetId: Int,
         listId: Int,
         dayOffset: Int,
-        widthMode: WidgetWidthMode
+        widthMode: WidgetWidthMode,
+        heightMode: WidgetHeightMode
     ) {
         val adapterIntent = Intent(context, CourseWidgetRemoteViewsService::class.java).apply {
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
             putExtra(EXTRA_DAY_OFFSET, dayOffset)
             putExtra(EXTRA_WIDTH_MODE, widthMode.name)
+            putExtra(EXTRA_HEIGHT_MODE, heightMode.name)
             // 变体随 Intent 明确传给服务，服务据此选条目布局，不猜全局状态。
             putExtra(EXTRA_VARIANT, variant.tag)
-            data = "jaysay://widget/$widgetId/day/$dayOffset/${widthMode.name}".toUri()
+            data = "jaysay://widget/$widgetId/day/$dayOffset/${widthMode.name}/${heightMode.name}/${variant.tag}".toUri()
         }
         views.setRemoteAdapter(listId, adapterIntent)
     }
@@ -255,6 +423,8 @@ open class CourseWidgetProvider : AppWidgetProvider() {
         listId: Int,
         schedule: WidgetDaySchedule?,
         widthMode: WidgetWidthMode,
+        heightMode: WidgetHeightMode,
+        dayPrefix: String?,
         accent: ThemeAccent
     ) {
         val date = schedule?.date ?: LocalDate.now()
@@ -262,11 +432,17 @@ open class CourseWidgetProvider : AppWidgetProvider() {
             .setHasStableIds(true)
             .setViewTypeCount(1)
             .apply {
-                schedule?.courses.orEmpty().forEach { row ->
+                schedule?.courses.orEmpty().take(MAX_MODERN_COLLECTION_ITEMS).forEach { row ->
                     addItem(
                         row.stableId(date),
                         WidgetCourseItemViews.create(
-                            context, row, widthMode, variant.itemLayoutForAccent(accent), accent
+                            context = context,
+                            row = row,
+                            widthMode = widthMode,
+                            itemLayoutRes = variant.itemLayoutForAccent(accent),
+                            accent = accent,
+                            heightMode = heightMode,
+                            dayPrefix = dayPrefix
                         )
                     )
                 }
@@ -284,13 +460,22 @@ open class CourseWidgetProvider : AppWidgetProvider() {
         manager.notifyAppWidgetViewDataChanged(widgetId, listId)
     }
 
+    private fun dpToPx(context: Context, dp: Int): Int =
+        TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            dp.toFloat(),
+            context.resources.displayMetrics
+        ).roundToInt()
+
     companion object {
         const val ACTION_UPDATE = "com.jaysay.coursetable.action.WIDGET_UPDATE"
         const val EXTRA_DAY_OFFSET = "widget_day_offset"
         const val EXTRA_WIDTH_MODE = "widget_width_mode"
+        const val EXTRA_HEIGHT_MODE = "widget_height_mode"
 
         /** 材质变体标记（见 [WidgetVariant.tag]），传给集合服务选条目布局。 */
         const val EXTRA_VARIANT = "widget_variant"
+        private const val MAX_MODERN_COLLECTION_ITEMS = 24
         private const val REFRESH_REQUEST_CODE = 28_001
         private val REFRESH_ACTIONS = setOf(
             ACTION_UPDATE,
