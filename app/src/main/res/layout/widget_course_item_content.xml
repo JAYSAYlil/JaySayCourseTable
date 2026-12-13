@@ -15,6 +15,8 @@
         android:id="@+id/widget_item_time"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
         android:textColor="?attr/widgetAccentText"
         android:textSize="11sp"
         android:textStyle="bold"
@@ -25,6 +27,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
+        android:ellipsize="end"
         android:textColor="@color/widget_text_primary"
         android:textSize="14sp"
         android:textStyle="bold"
@@ -35,6 +38,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="3dp"
+        android:ellipsize="end"
         android:textColor="@color/widget_text_secondary"
         android:textSize="11sp"
         tools:text="教室 · 教学楼A区101室" />
@@ -44,6 +48,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="1dp"
+        android:ellipsize="end"
         android:textColor="@color/widget_text_secondary"
         android:textSize="11sp"
         tools:text="教师 · 张老师" />

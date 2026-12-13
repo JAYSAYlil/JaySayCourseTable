@@ -1,6 +1,14 @@
 # 开发交接状态
 
-更新时间：2026-09-27
+更新时间：2026-12-13
+
+## 本轮（v3.4.38，公开发布：桌面小组件全厂商与全网格布局自适应）
+
+- 当前版本：3.4.38 / versionCode 158。
+- 解决桌面网格切换为 `4×7` 等高密度布局后小组件塌缩为单行、无法垂直拉伸及课程内容被截断的问题：两个小组件元数据（实心/毛玻璃）均开启 `horizontal|vertical` 双向拉伸，默认最小尺寸设为 `180×110dp`（最小调整尺寸 `110×56dp`，取消最大尺寸限制）。
+- 新增 `WidgetHeightMode`（单行横幅 `< 115dp` / 紧凑双行 `115..174dp` / 舒展多行 `>= 175dp`）与 `WidgetWidthMode` 组合的 3×3 响应式规格；新增跨厂商 `AppWidgetOptions` 尺寸解析（覆盖 AOSP 横竖屏 `MIN/MAX`、仅填 `MIN_*` 的定制桌面与首次添加空 Bundle），Android 12+ 使用 3×3 笛卡尔积 `RemoteViews(Map<SizeF, RemoteViews>)` 映射，Android 8–11 为集合服务 URI 补充高度档位与变体标记防止缓存错位，并强化 `onAppWidgetOptionsChanged` 快照刷新。
+- 验证：214 项 JVM 单元测试全部通过（含新增 `WidgetResponsiveLayoutTest` 7 项元数据、全厂商网格模拟、笛卡尔积断点、跨厂商选项解析与高度预算验证）；`compileDebugAndroidTestKotlin` 通过（含 `WidgetVariantLayoutTest` 三档高度条目测试）；Release Lint 0 错误。
+- 原兼容升级证书 v2/v3 签名校验通过。签名 APK 位于 `交付成品/JaySayCourseTable-v3.4.38-release.apk`，2,334,930 字节，SHA-256 `B515D033F075C26693094B1829BAE5D02FBA169AC4E973A540C695EA9D40DC96`。经用户真机实测确认后，已通过脱敏检查并公开发布 GitHub Release v3.4.38。
 
 ## 本轮（v3.4.37，公开发布：小组件深浅色主题同步）
 
@@ -263,9 +271,9 @@
 ## 版本与安全基线
 
 - 当前开发分支：main；本轮供应商预设与连接检测设计见 `docs/AI_PROVIDER_PRESETS_PLAN_2026-09-23.md`。
-- 当前公开发布：3.4.37 / versionCode 157（GitHub Release）。
-- 当前本地交付：3.4.37 / versionCode 157（签名 APK 与 SHA-256 已写入本地 `交付成品/`）。
-- 历史发布：v3.0.0、v3.1.0–v3.1.2、v3.2.0–v3.2.6、v3.3.2、v3.4.11、v3.4.12、v3.4.27、v3.4.31、v3.4.32、v3.4.36、v3.4.37。
+- 当前公开发布：3.4.38 / versionCode 158（GitHub Release）。
+- 当前本地交付：3.4.38 / versionCode 158（签名 APK 与 SHA-256 已写入本地 `交付成品/`）。
+- 历史发布：v3.0.0、v3.1.0–v3.1.2、v3.2.0–v3.2.6、v3.3.2、v3.4.11、v3.4.12、v3.4.27、v3.4.31、v3.4.32、v3.4.36、v3.4.37、v3.4.38。
 - 数据格式未变化：tables/preferences 仍 schemaVersion 4，可从 v2.17.1 直接覆盖升级。
 
 ## 自动化测试基线

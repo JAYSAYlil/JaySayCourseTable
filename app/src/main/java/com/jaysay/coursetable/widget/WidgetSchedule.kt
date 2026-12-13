@@ -151,4 +151,15 @@ internal object WidgetCalendarPresentation {
             else -> defaultText
         }
     }
+
+    /** 单行高度（< 115dp）下的紧凑单行空状态文案，避免换行裁切且区分今日/明日。 */
+    fun compactEmptyText(prefix: String, defaultText: String, schedule: WidgetDaySchedule?): String {
+        val status = schedule?.calendarStatus ?: return defaultText
+        return when {
+            status.suspendedWeek -> "$prefix · 停课周"
+            status.dayOff -> "$prefix · ${status.dayOffTitle ?: "整日停课"}"
+            status.cancelledCount > 0 -> "$prefix · 课程已调整"
+            else -> defaultText
+        }
+    }
 }

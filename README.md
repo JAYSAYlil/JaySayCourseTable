@@ -1,4 +1,4 @@
-# JaySay 课程表 v3.4.37
+# JaySay 课程表 v3.4.38
 
 一款本地优先的 Android 课程表应用，支持 Excel/文本导入、多课表管理、日程列表、课程提醒、桌面小组件、日历导出、加密备份和历史恢复。
 
@@ -13,7 +13,7 @@
 - 支持完整 JSON 备份、严格校验后的恢复以及不可恢复的脱敏副本。
 - 支持粘贴网页课表文本导入，并按当前学期周数补全缺省周次。
 - 支持上课前 5/10/15/30 分钟本地提醒；重启、升级和系统时间变化后自动恢复，精确闹钟不可用时安全降级。
-- 支持深浅色桌面小组件：默认 3 列×2 行显示今日课程，横向扩展到 4/5 列后以双栏显示今日与明日；课程名、教室和教师完整换行并可滚动查看。
+- 支持深浅色桌面小组件（实心与毛玻璃双材质）：默认 3 列×2 行显示今日课程，支持水平与垂直双向自由拉伸及全厂商桌面网格（`4×7`、`5×7`、`5×6` 等）尺寸自适应——按可用宽高自动切换单行横幅、紧凑双行与多行展开布局，横向扩展到 4/5 列后以双栏显示今日与明日；课程名、教室和教师信息自适应展示并可滚动查看。
 - 今日小组件会在课程结束后自动隐藏该课，仅保留进行中和待开始课程。
 - 支持统一的“学期安排”设置：停课周、周标签、整日停课、单课取消和补课可集中管理和编辑，设置后仍能在停课周正常左右切换；课表提示条可直接进入该页面。
 - 周标签与日期调整原因会同步显示在课表和桌面小组件；网格、日程、提醒、小组件与 iCalendar 使用同一日期规则。
@@ -64,7 +64,7 @@ Windows 中文路径下不要通过 `org.gradle.jvmargs` 强制覆盖整个 Grad
 - Android 系统云备份和设备迁移均排除应用数据；换机请使用应用内“导出完整备份”。
 - 请勿在 Issue、日志或提交中上传真实课表、完整备份、签名密钥或本机路径。
 
-当前版本：`3.4.37`（versionCode 157）；修复桌面小组件在切换系统深浅色后主题色滞留的问题。历史版本见 [GitHub Releases](https://github.com/JAYSAYlil/JaySayCourseTable/releases)。
+当前版本：`3.4.38`（versionCode 158）；优化桌面小组件双向自由拉伸与全厂商桌面网格（含 4×7、5×7、5×6 等）高度自适应布局。历史版本见 [GitHub Releases](https://github.com/JAYSAYlil/JaySayCourseTable/releases)。
 
 ## 自动化测试策略
 
@@ -75,7 +75,7 @@ Windows 中文路径下不要通过 `org.gradle.jvmargs` 强制覆盖整个 Grad
 
 ## 下载
 
-v3.4.37 签名 APK、版本说明和 SHA-256 校验值请从 [GitHub Release v3.4.37](https://github.com/JAYSAYlil/JaySayCourseTable/releases/tag/v3.4.37) 获取。
+v3.4.38 签名 APK、版本说明和 SHA-256 校验值请从 [GitHub Release v3.4.38](https://github.com/JAYSAYlil/JaySayCourseTable/releases/tag/v3.4.38) 获取。
 
 版本变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 后续维护、数据格式和发布检查见 [docs/MAINTENANCE.md](docs/MAINTENANCE.md)。

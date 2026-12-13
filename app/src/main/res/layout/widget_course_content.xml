@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_background"
+    android:orientation="vertical"
     android:paddingStart="12dp"
     android:paddingTop="10dp"
     android:paddingEnd="12dp"
@@ -13,7 +14,8 @@
     <RelativeLayout
         android:id="@+id/widget_header"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content">
+        android:layout_height="wrap_content"
+        android:paddingBottom="7dp">
 
         <TextView
             android:id="@+id/widget_weekday"
@@ -52,30 +54,31 @@
         android:id="@+id/widget_header_divider"
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:layout_below="@id/widget_header"
-        android:layout_marginTop="7dp"
         android:background="@color/widget_divider" />
 
     <LinearLayout
         android:id="@+id/widget_columns"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:layout_below="@id/widget_header_divider"
-        android:layout_marginTop="6dp"
+        android:layout_height="0dp"
+        android:layout_weight="1"
         android:baselineAligned="false"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:paddingTop="6dp">
 
-        <RelativeLayout
+        <LinearLayout
             android:id="@+id/widget_today_column"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1">
+            android:layout_weight="1"
+            android:orientation="vertical">
 
             <TextView
                 android:id="@+id/widget_today_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_alignParentTop="true"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:paddingBottom="4dp"
                 android:textColor="?attr/widgetAccentText"
                 android:textSize="11sp"
                 android:textStyle="bold"
@@ -83,9 +86,8 @@
 
             <FrameLayout
                 android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:layout_below="@id/widget_today_title"
-                android:layout_marginTop="4dp">
+                android:layout_height="0dp"
+                android:layout_weight="1">
 
                 <ListView
                     android:id="@+id/widget_today_list"
@@ -106,7 +108,7 @@
                     android:textSize="12sp"
                     tools:text="今日无课" />
             </FrameLayout>
-        </RelativeLayout>
+        </LinearLayout>
 
         <FrameLayout
             android:id="@+id/widget_column_divider"
@@ -116,17 +118,20 @@
             android:layout_marginEnd="9dp"
             android:background="@color/widget_divider" />
 
-        <RelativeLayout
+        <LinearLayout
             android:id="@+id/widget_tomorrow_column"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1">
+            android:layout_weight="1"
+            android:orientation="vertical">
 
             <TextView
                 android:id="@+id/widget_tomorrow_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_alignParentTop="true"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:paddingBottom="4dp"
                 android:textColor="?attr/widgetAccentText"
                 android:textSize="11sp"
                 android:textStyle="bold"
@@ -134,9 +139,8 @@
 
             <FrameLayout
                 android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:layout_below="@id/widget_tomorrow_title"
-                android:layout_marginTop="4dp">
+                android:layout_height="0dp"
+                android:layout_weight="1">
 
                 <ListView
                     android:id="@+id/widget_tomorrow_list"
@@ -157,6 +161,6 @@
                     android:textSize="12sp"
                     tools:text="明日无课" />
             </FrameLayout>
-        </RelativeLayout>
+        </LinearLayout>
     </LinearLayout>
-</RelativeLayout>
+</LinearLayout>

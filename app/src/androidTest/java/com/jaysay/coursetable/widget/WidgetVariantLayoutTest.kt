@@ -91,6 +91,51 @@ class WidgetVariantLayoutTest {
         )
     }
 
+    @Test
+    fun itemViewsAdaptVisibilityAndTextAcrossAllHeightModes() {
+        val row = WidgetCourseRow(0, "series", "高等数学", "教A101", "张老师", "08:00–09:35")
+        val parent = FrameLayout(context)
+
+        val compact = WidgetCourseItemViews.create(
+            context = context,
+            row = row,
+            widthMode = WidgetWidthMode.EXPANDED,
+            itemLayoutRes = WidgetVariant.SOLID.itemLayoutForAccent(ThemeAccent.TEAL),
+            accent = ThemeAccent.TEAL,
+            heightMode = WidgetHeightMode.COMPACT,
+            dayPrefix = "明日"
+        ).apply(context, parent)
+        assertEquals("明日 08:00–09:35 · 教A101", compact.findViewById<TextView>(R.id.widget_item_time).text.toString())
+        assertEquals(View.GONE, compact.findViewById<View>(R.id.widget_item_classroom).visibility)
+        assertEquals(View.GONE, compact.findViewById<View>(R.id.widget_item_teacher).visibility)
+
+        val medium = WidgetCourseItemViews.create(
+            context = context,
+            row = row,
+            widthMode = WidgetWidthMode.EXPANDED,
+            itemLayoutRes = WidgetVariant.SOLID.itemLayoutForAccent(ThemeAccent.TEAL),
+            accent = ThemeAccent.TEAL,
+            heightMode = WidgetHeightMode.MEDIUM
+        ).apply(context, parent)
+        assertEquals("08:00–09:35", medium.findViewById<TextView>(R.id.widget_item_time).text.toString())
+        assertEquals(View.VISIBLE, medium.findViewById<View>(R.id.widget_item_classroom).visibility)
+        assertEquals("教A101 · 张老师", medium.findViewById<TextView>(R.id.widget_item_classroom).text.toString())
+        assertEquals(View.GONE, medium.findViewById<View>(R.id.widget_item_teacher).visibility)
+
+        val expanded = WidgetCourseItemViews.create(
+            context = context,
+            row = row,
+            widthMode = WidgetWidthMode.EXPANDED,
+            itemLayoutRes = WidgetVariant.SOLID.itemLayoutForAccent(ThemeAccent.TEAL),
+            accent = ThemeAccent.TEAL,
+            heightMode = WidgetHeightMode.EXPANDED
+        ).apply(context, parent)
+        assertEquals(View.VISIBLE, expanded.findViewById<View>(R.id.widget_item_classroom).visibility)
+        assertEquals("教室 · 教A101", expanded.findViewById<TextView>(R.id.widget_item_classroom).text.toString())
+        assertEquals(View.VISIBLE, expanded.findViewById<View>(R.id.widget_item_teacher).visibility)
+        assertEquals("教师 · 张老师", expanded.findViewById<TextView>(R.id.widget_item_teacher).text.toString())
+    }
+
     private fun isNight(context: Context): Boolean =
         (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES

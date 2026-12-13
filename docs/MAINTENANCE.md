@@ -5,7 +5,7 @@
 - Android 应用模块：`app/`
 - 包名与 applicationId：`com.jaysay.coursetable`
 - 最低/目标系统：Android 8.0（API 26）/ Android 15（API 35）
-- 当前版本：3.4.37，versionCode 157
+- 当前版本：3.4.38，versionCode 158
 - 构建栈：Gradle 9.1.0 / AGP 8.13.0 / Kotlin 2.2.0（内置 Compose 编译器）/ Compose BOM 2025.06.01
 - 应用仅在用户手动检查更新时访问 GitHub Releases，或在用户主动检测 AI 连接／确认课表转换后访问所选 HTTPS 接口；不包含常驻联网客户端，课程、备份、提醒和日历均在本机处理。AI API Key 默认仅在页面内存中；只有用户明确选择保存时才以 Android Keystore 加密存放于非备份私有目录，不写入偏好、备份或日志。
 - 全部 UI 用户可见文案位于 `res/values/strings.xml`；数据层错误消息保持纯 Kotlin 数据（不依赖 Context）。
@@ -22,7 +22,7 @@
 - `data/reminder/`：提醒计算、AlarmManager 调度、通知、系统事件恢复、权限/渠道状态诊断（ReminderPermissions）与自启动引导（AutostartHelper）。
 - `data/ical/`：标准 `.ics` 日历导出。
 - `data/model/AcademicCalendarStatus.kt`：把停课周、周标签和具体日期调整转换为课表/小组件共用的展示状态；新增入口不得另写一套校历解释逻辑。
-- `widget/`：3/4/5 列响应式桌面小组件、今日/明日集合数据与状态边界刷新；Android 12+ 使用 `RemoteCollectionItems`，Android 8–11 保留 `RemoteViewsService`。
+- `widget/`：支持双向自由拉伸与 3×3 宽高响应式（单行横幅/紧凑双行/多行展开）的桌面小组件、今日/明日集合数据与状态边界刷新；Android 12+ 使用 `RemoteViews(Map<SizeF, RemoteViews>)` 与 `RemoteCollectionItems`，Android 8–11 保留 `RemoteViewsService`。
 - `ui/`：课表、详情、编辑、设置、导入确认和公共组件；`ui/components/CourseDialogs.kt` 集中承载删除、冲突确认、备份密码与粘贴导入等弹窗。
 - `ui/components/NativeControls.kt` / `NativeOverlays.kt`：统一中性表面、无涟漪控件与弹层；底部弹层按钮通过 `rememberSheetDismiss` 完成退出后再执行动作，不得直接移除仍可见的弹层。居中弹窗退出由窗口动画负责，保留表单校验与保存失败时的停留行为。
 - `ui/screen/ScheduleGrid.kt`：课表网格、课程卡片、当前时间线与透明度/排版视觉契约；`CourseTableScreen.kt` 负责页面控制和周次/视图状态。
@@ -64,7 +64,7 @@ pwsh -File .\scripts\pre-release-audit.ps1 -AllowDirty
 3. Excel/文本/手动列映射导入、完整/加密备份恢复、历史恢复、脱敏导出和 iCal 导出。
 4. 全局/单课/下课提醒、通知快捷暂停、停课周完整选择与左右切周、课表提示条直达学期安排、周标签/日期停课/取消/补课的新增编辑及其在课表和小组件的同步显示、活动课表切换和重启恢复。
 5. 日程列表、复制/归档、深浅色、增强对比度、减少动画、窄屏、大字体和 TalkBack。
-6. 小组件默认 3×2、横向 4×2/5×2、今日/明日双栏、两栏独立滚动、长课程名/教室/教师完整展示及点击直达。
+6. 小组件默认 3×2、支持水平/垂直双向自由拉伸（4×7、5×7、5×6 等全网格），在单行横幅/紧凑双行/多行展开与今日/明日双栏之间正确自适应，两栏独立滚动、长课程名/教室/教师合理展示及点击直达。
 7. 今日小组件已结束课程过滤，当前时间红线顶层显示，自定义背景选择/更换/恢复默认、可读遮罩开关持久化以及深浅色可读性。
 
 Release 默认启用 R8、资源收缩和中文语言资源裁剪。签名材料由发布者在仓库外保管，源码仓库和 CI 均不应读取。
