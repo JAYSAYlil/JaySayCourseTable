@@ -1,5 +1,6 @@
 package com.jaysay.coursetable
 
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -8,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.test.filters.SdkSuppress
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -15,6 +17,8 @@ import org.junit.Test
 class WindowCaptionInsetsTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
 
+    // Caption-bar insets are not provided by the platform before Android 11.
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.R)
     @Test fun captionResizeAndReturnToFullscreenKeepActionsOutsideSystemControls() {
         rule.waitUntil(20_000) {
             rule.onAllNodesWithTag("add-course-button").fetchSemanticsNodes().isNotEmpty()
