@@ -20,8 +20,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -685,27 +683,27 @@ class MainActivity : ComponentActivity() {
                             else MaterialTheme.colorScheme.background
                         ),
                         transitionSpec = {
-                            if (initialState == Screen.COURSE_DETAIL || targetState == Screen.COURSE_DETAIL) {
-                                // 容器 transform 的另一半：详情淡入并从头部原点轻微放大，
-                                // 原页面同步微缩后移——与 Hero 飞行矩形（临界阻尼同族弹簧）
-                                // 同步进行，形成"卡片飞入展开"的整体感；双向对称（空间一致性）。
-                                val heroSpring = spring<Float>(dampingRatio = 1f, stiffness = 380f)
-                                val origin = TransformOrigin(0.5f, 0.12f)
-                                (fadeIn(heroSpring) +
-                                    scaleIn(initialScale = 0.92f, animationSpec = heroSpring, transformOrigin = origin)) togetherWith
-                                    (fadeOut(tween(160, easing = Motion.exit)) +
-                                        scaleOut(targetScale = 0.94f, animationSpec = heroSpring, transformOrigin = origin))
-                            } else if (targetState.ordinal > initialState.ordinal) {
-                                // 进出同路径、同弹簧（可中断）：符合空间一致性准则。
-                                (slideInHorizontally(Motion.page()) { it / 4 } +
-                                    fadeIn(tween(Motion.DURATION_SHORT, easing = Motion.standard))) togetherWith
-                                    (slideOutHorizontally(Motion.page()) { -it / 4 } +
-                                        fadeOut(tween(110, easing = Motion.exit)))
-                            } else {
-                                (slideInHorizontally(Motion.page()) { -it / 4 } +
-                                    fadeIn(tween(Motion.DURATION_SHORT, easing = Motion.standard))) togetherWith
-                                    (slideOutHorizontally(Motion.page()) { it / 4 } +
-                                        fadeOut(tween(110, easing = Motion.exit)))
+                            when (resolveNavTransition(initialState, targetState)) {
+                                NavTransitionDirection.HERO_ENTER ->
+                                    (fadeIn(Motion.eased(160)) +
+                                        scaleIn(Motion.momentum(), 0.93f, TransformOrigin(0.5f, 0.14f))) togetherWith
+                                        (fadeOut(Motion.exitEased(130)) +
+                                            scaleOut(Motion.page(), 0.96f, TransformOrigin.Center))
+                                NavTransitionDirection.HERO_EXIT ->
+                                    (fadeIn(Motion.eased(160)) +
+                                        scaleIn(Motion.page(), 0.96f, TransformOrigin.Center)) togetherWith
+                                        (fadeOut(Motion.exitEased(130)) +
+                                            scaleOut(Motion.page(), 0.93f, TransformOrigin(0.5f, 0.14f)))
+                                NavTransitionDirection.PUSH ->
+                                    (slideInHorizontally(Motion.page()) { (it * 0.28f).toInt() } +
+                                        fadeIn(Motion.eased(Motion.DURATION_SHORT))) togetherWith
+                                        (slideOutHorizontally(Motion.page()) { (-it * 0.10f).toInt() } +
+                                            scaleOut(Motion.page(), 0.97f) + fadeOut(Motion.exitEased(120)))
+                                NavTransitionDirection.POP ->
+                                    (slideInHorizontally(Motion.page()) { (-it * 0.10f).toInt() } +
+                                        scaleIn(Motion.page(), 0.97f) + fadeIn(Motion.eased(160))) togetherWith
+                                        (slideOutHorizontally(Motion.page()) { (it * 0.28f).toInt() } +
+                                            fadeOut(Motion.exitEased(120)))
                             }
                         },
                         label = "screen"

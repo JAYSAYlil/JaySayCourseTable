@@ -1,13 +1,11 @@
 package com.jaysay.coursetable.ui.screen
-import com.jaysay.coursetable.ui.components.AppFilterChip as FilterChip
-import com.jaysay.coursetable.ui.components.AppCheckbox as Checkbox
-import com.jaysay.coursetable.ui.components.AppTextButton as TextButton
-import com.jaysay.coursetable.ui.components.AppIconButton as IconButton
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,9 +13,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,16 +35,21 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.jaysay.coursetable.R
 import com.jaysay.coursetable.data.model.ConflictSource
 import com.jaysay.coursetable.data.model.Course
 import com.jaysay.coursetable.data.model.ImportItemStatus
 import com.jaysay.coursetable.data.model.ImportPreview
 import com.jaysay.coursetable.data.model.ImportPreviewItem
+import com.jaysay.coursetable.ui.components.AppCheckbox as Checkbox
+import com.jaysay.coursetable.ui.components.AppFilterChip as FilterChip
+import com.jaysay.coursetable.ui.components.AppIconButton as IconButton
 import com.jaysay.coursetable.ui.components.AppPanel
+import com.jaysay.coursetable.ui.components.AppTextButton as TextButton
 import com.jaysay.coursetable.ui.components.AppTopBar
 import com.jaysay.coursetable.ui.theme.AppShapes
+import com.jaysay.coursetable.ui.theme.AppSpacing
+import com.jaysay.coursetable.ui.theme.pressScale
 import com.jaysay.coursetable.util.TimeUtils
 
 private enum class PreviewFilter(val labelRes: Int, val status: ImportItemStatus?) {
@@ -103,7 +106,11 @@ fun ImportConfirmScreen(
             )
         }
     ) { pad ->
-        LazyColumn(modifier = Modifier.fillMaxSize().padding(pad).testTag("import-preview-list")) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(pad).testTag("import-preview-list"),
+            contentPadding = PaddingValues(vertical = AppSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.md)
+        ) {
             item {
                 PreviewSummary(
                     preview = preview,
@@ -121,7 +128,7 @@ fun ImportConfirmScreen(
                     modifier = Modifier.fillMaxWidth()
                         .testTag("import-filter-row")
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                        .padding(horizontal = AppSpacing.screenH),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     PreviewFilter.entries.forEach { option ->
@@ -163,8 +170,8 @@ private fun PreviewSummary(
     onSelectSafe: () -> Unit,
     onClear: () -> Unit
 ) {
-    AppPanel(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-        Column(modifier = Modifier.padding(14.dp)) {
+    AppPanel(modifier = Modifier.padding(horizontal = AppSpacing.screenH)) {
+        Column(modifier = Modifier.padding(AppSpacing.cardInner)) {
             Text(
                 stringResource(R.string.import_summary_total, preview.items.size, selectedCount),
                 fontWeight = FontWeight.Bold
@@ -178,7 +185,7 @@ private fun PreviewSummary(
                     preview.count(ImportItemStatus.CONFLICT),
                     preview.count(ImportItemStatus.DUPLICATE)
                 ) + if (warnings.isNotEmpty()) stringResource(R.string.import_summary_warnings, warnings.size) else "",
-                fontSize = 12.sp,
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -194,19 +201,19 @@ private fun PreviewSummary(
 @Composable
 private fun WarningPanel(warnings: List<String>) {
     AppPanel(
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp).testTag("import-warning-panel")
+        modifier = Modifier.padding(horizontal = AppSpacing.screenH).testTag("import-warning-panel")
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(AppSpacing.cardInner)) {
             Text(
                 stringResource(R.string.import_warning_count, warnings.size),
                 color = MaterialTheme.colorScheme.error,
                 fontWeight = FontWeight.Bold
             )
             warnings.take(5).forEach { warning ->
-                Text(stringResource(R.string.import_warning_item, warning), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.import_warning_item, warning), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (warnings.size > 5) {
-                Text(stringResource(R.string.import_warning_more, warnings.size - 5), fontSize = 12.sp)
+                Text(stringResource(R.string.import_warning_more, warnings.size - 5), style = MaterialTheme.typography.bodySmall)
             }
         }
     }
@@ -219,13 +226,15 @@ private fun ImportCourseItem(
     selectable: Boolean,
     onSelectedChange: (Boolean) -> Unit
 ) {
+    val interaction = remember { MutableInteractionSource() }
     AppPanel(
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp)
+        modifier = Modifier.padding(horizontal = AppSpacing.screenH)
+            .pressScale(interaction, 0.97f)
             .testTag("import-item-" + item.index)
-            .clickable(enabled = selectable) { onSelectedChange(!selected) },
+            .clickable(interactionSource = interaction, indication = null, enabled = selectable) { onSelectedChange(!selected) },
         selected = selected
     ) {
-        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
+        Row(modifier = Modifier.padding(AppSpacing.cardInner), verticalAlignment = Alignment.Top) {
             Checkbox(
                 checked = selected,
                 enabled = selectable,
@@ -233,7 +242,7 @@ private fun ImportCourseItem(
             )
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(item.course.courseName, modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text(item.course.courseName, modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.width(8.dp))
                     StatusBadge(item.status)
                 }
@@ -247,8 +256,7 @@ private fun ImportCourseItem(
                         if (item.course.teacher.isNotBlank()) "\n" + item.course.teacher else "",
                         if (item.course.classroom.isNotBlank()) " · " + item.course.classroom else ""
                     ),
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (item.status == ImportItemStatus.CONFLICT) {
@@ -268,15 +276,14 @@ private fun ImportCourseItem(
                                 conflict.startPeriod,
                                 conflict.endPeriod
                             ),
-                            fontSize = 11.sp,
-                            lineHeight = 15.sp,
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.error
                         )
                     }
                     if (item.conflictCount > item.conflicts.take(3).size) {
                         Text(
                             stringResource(R.string.import_conflict_more, item.conflictCount - item.conflicts.take(3).size),
-                            fontSize = 11.sp
+                            style = MaterialTheme.typography.labelSmall
                         )
                     }
                 }
@@ -298,7 +305,7 @@ private fun StatusBadge(status: ImportItemStatus) {
             stringResource(labelRes),
             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
             color = color,
-            fontSize = 11.sp
+            style = MaterialTheme.typography.labelSmall
         )
     }
 }

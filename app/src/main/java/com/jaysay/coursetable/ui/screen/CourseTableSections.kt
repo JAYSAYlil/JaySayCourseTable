@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.rounded.AddCircleOutline
@@ -84,20 +83,24 @@ internal fun DayChipRow(
     highlightToday: Boolean,
     onFocusedDayChange: (Int) -> Unit
 ) {
-    Row(modifier = Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 8.dp, vertical = 3.dp)) {
+    Row(modifier = Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 8.dp, vertical = 2.dp)) {
         for (day in 1..7) {
             val selected = day == focusedDay
             val isToday = highlightToday && day == todayDow
             val chipColor by animateColorAsState(
                 if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                animationSpec = Motion.eased(),
+                animationSpec = Motion.eased(150),
                 label = "dayChip"
+            )
+            val textColor by animateColorAsState(
+                if (selected || isToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                Motion.eased(150), label = "dayChipText"
             )
             val dayChipDescription = stringResource(R.string.course_view_day_desc, TimeUtils.getDayName(day))
             val chipInteraction = remember { MutableInteractionSource() }
             Box(
                 modifier = Modifier.weight(1f).fillMaxHeight().padding(horizontal = 2.dp)
-                    .clip(RoundedCornerShape(percent = 50))
+                    .clip(CircleShape)
                     .pressScale(chipInteraction, 0.94f)
                     .background(chipColor)
                     .clickable(interactionSource = chipInteraction, indication = null) { onFocusedDayChange(day) }
@@ -111,11 +114,7 @@ internal fun DayChipRow(
                         isToday -> FontWeight.SemiBold
                         else -> FontWeight.Normal
                     },
-                    color = when {
-                        selected -> MaterialTheme.colorScheme.primary
-                        isToday -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }
+                    color = textColor
                 )
                 if (isToday) {
                     Box(
@@ -198,16 +197,16 @@ internal fun CalendarContextStrip(
         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
         border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
     ) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
             Spacer(Modifier.width(9.dp))
             Column(Modifier.weight(1f)) {
-                Text(title, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
                 if (details.isNotEmpty()) {
                     Text(
                         details.joinToString(" · "),
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontSize = 10.sp,
+                        style = MaterialTheme.typography.labelSmall,
                         maxLines = 1
                     )
                 }

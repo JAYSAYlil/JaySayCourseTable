@@ -20,6 +20,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
+import com.jaysay.coursetable.ui.theme.Motion
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -37,7 +38,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * 1. 课程卡在 onGloballyPositioned 中持续把「可见卡片」的 root bounds 与底色
  *    写入注册表（视口外的同 series 卡片——例如 Pager 相邻周页——不覆盖）；
  * 2. 点击卡片时 [beginForward] 快照当前位置发起正向飞行，随后正常导航进详情；
- * 3. 详情头部完成测量后回写 bounds，overlay 拿到终点即用临界阻尼弹簧飞行；
+ * 3. 详情头部完成测量后回写 bounds，overlay 拿到终点即用弹簧飞行；
  * 4. 离开详情页时 [onLeaveDetail] 以保存的快照发起反向飞行（卡片位置取注册表
  *    当前值，回退到快照值），完毕后清空全部状态。
  */
@@ -165,7 +166,7 @@ fun HeroOverlay() {
             launch {
                 rect.animateTo(
                     if (request.forward) request.toHeader ?: request.fromCard else request.fromCard,
-                    animationSpec = spring(dampingRatio = 1f, stiffness = 380f),
+                    animationSpec = Motion.momentum(),
                     initialVelocity = rectVelocity
                 ) {
                     HeroRegistry.lastRect = value

@@ -1,11 +1,11 @@
 package com.jaysay.coursetable.ui.screen
-import com.jaysay.coursetable.ui.components.AppModalBottomSheet as ModalBottomSheet
-import com.jaysay.coursetable.ui.components.AppButton as Button
-import com.jaysay.coursetable.ui.components.AppTextField as OutlinedTextField
-import com.jaysay.coursetable.ui.components.AppTextButton as TextButton
-import com.jaysay.coursetable.ui.components.AppIconButton as IconButton
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -21,16 +21,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.jaysay.coursetable.R
 import com.jaysay.coursetable.data.repository.TableData
+import com.jaysay.coursetable.ui.components.AppButton as Button
+import com.jaysay.coursetable.ui.components.AppIconButton as IconButton
+import com.jaysay.coursetable.ui.components.AppModalBottomSheet as ModalBottomSheet
 import com.jaysay.coursetable.ui.components.AppPanel
+import com.jaysay.coursetable.ui.components.AppTextButton as TextButton
+import com.jaysay.coursetable.ui.components.AppTextField as OutlinedTextField
 import com.jaysay.coursetable.ui.components.AppTopBar
 import com.jaysay.coursetable.ui.components.rememberSheetDismiss
 import com.jaysay.coursetable.ui.theme.*
 
 // 相邻课表面板之间的净间距（每项上下各留一半）。它同时是顶栏与第一张面板之间的目标间距。
-private val TablePanelGap = 10.dp
+private val TablePanelGap = AppSpacing.md
 private val TablePanelInset = TablePanelGap / 2
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,7 +66,8 @@ fun TableManageScreen(
                 containerColor = MaterialTheme.colorScheme.surface
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(24.dp),
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding()
+                        .padding(horizontal = AppSpacing.screenH).padding(bottom = AppSpacing.xl),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Icon(
@@ -128,20 +133,20 @@ fun TableManageScreen(
                     var editing by remember { mutableStateOf(false) }
                     var editName by remember { mutableStateOf(table.name) }
 
+                    val rowInteraction = remember { MutableInteractionSource() }
                     AppPanel(
-                        modifier = Modifier.padding(horizontal = AppSpacing.lg, vertical = TablePanelInset),
+                        modifier = Modifier.padding(horizontal = AppSpacing.screenH, vertical = TablePanelInset)
+                            .pressScale(rowInteraction, 0.97f),
                         selected = idx == activeIndex
                     ) {
-                        val rowInteraction = remember { MutableInteractionSource() }
                         Row(
                             modifier = Modifier.fillMaxWidth()
-                                .pressScale(rowInteraction)
                                 .clickable(
                                     interactionSource = rowInteraction,
                                     indication = null,
                                     enabled = !table.archived
                                 ) { onSelect(idx) }
-                                .padding(16.dp),
+                                .padding(AppSpacing.cardInner),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -153,45 +158,54 @@ fun TableManageScreen(
                             )
                             Spacer(Modifier.width(12.dp))
 
-                            if (editing) {
-                                OutlinedTextField(
-                                    value = editName, onValueChange = { editName = it },
-                                    singleLine = true, modifier = Modifier.weight(1f)
-                                )
-                                IconButton(onClick = {
-                                    onRename(idx, editName)
-                                    editing = false
-                                }) { Icon(Icons.Rounded.Check, stringResource(R.string.table_confirm)) }
-                            } else {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(table.name, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                                    Text(
-                                        stringResource(R.string.table_courses_count, table.courses.size) +
-                                            if (table.archived) stringResource(R.string.table_archived_suffix) else "",
-                                        fontSize = 13.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                IconButton(onClick = {
-                                    editName = table.name; editing = true
-                                }) { Icon(Icons.Rounded.Edit, stringResource(R.string.table_edit), modifier = Modifier.size(20.dp)) }
-                            }
+                            AnimatedContent(
+                                targetState = editing,
+                                modifier = Modifier.weight(1f),
+                                transitionSpec = {
+                                    (fadeIn(Motion.eased(160)) togetherWith fadeOut(Motion.exitEased(110)))
+                                        .using(SizeTransform { _, _ -> Motion.interactiveCriticallyDamped() })
+                                },
+                                label = "tableRename"
+                            ) { isEditing ->
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    if (isEditing) {
+                                        OutlinedTextField(
+                                            value = editName, onValueChange = { editName = it },
+                                            singleLine = true, modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(onClick = {
+                                            onRename(idx, editName)
+                                            editing = false
+                                        }) { Icon(Icons.Rounded.Check, stringResource(R.string.table_confirm)) }
+                                    } else {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(table.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                                            Text(
+                                                stringResource(R.string.table_courses_count, table.courses.size) +
+                                                    if (table.archived) stringResource(R.string.table_archived_suffix) else "",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        IconButton(onClick = {
+                                            editName = table.name; editing = true
+                                        }) { Icon(Icons.Rounded.Edit, stringResource(R.string.table_edit), modifier = Modifier.size(20.dp)) }
 
-                            if (!editing) {
-                                IconButton(onClick = { onDuplicate(idx) }, modifier = Modifier.size(44.dp)) {
-                                    Icon(Icons.Rounded.ContentCopy, stringResource(R.string.table_duplicate_table), modifier = Modifier.size(20.dp))
-                                }
-                                IconButton(onClick = { onArchive(idx, !table.archived) }, modifier = Modifier.size(44.dp)) {
-                                    Icon(
-                                        if (table.archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
-                                        if (table.archived) stringResource(R.string.table_unarchive) else stringResource(R.string.table_archive),
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-
-                            if (tables.size > 1 && !editing) {
-                                IconButton(onClick = { pendingDeleteIndex = idx }, modifier = Modifier.size(48.dp)) {
-                                    Icon(Icons.Rounded.Delete, stringResource(R.string.table_delete), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+                                        IconButton(onClick = { onDuplicate(idx) }, modifier = Modifier.size(AppSizes.compactControl)) {
+                                            Icon(Icons.Rounded.ContentCopy, stringResource(R.string.table_duplicate_table), modifier = Modifier.size(20.dp))
+                                        }
+                                        IconButton(onClick = { onArchive(idx, !table.archived) }, modifier = Modifier.size(AppSizes.compactControl)) {
+                                            Icon(
+                                                if (table.archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                                                if (table.archived) stringResource(R.string.table_unarchive) else stringResource(R.string.table_archive),
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        if (tables.size > 1) {
+                                            IconButton(onClick = { pendingDeleteIndex = idx }, modifier = Modifier.size(AppSizes.control)) {
+                                                Icon(Icons.Rounded.Delete, stringResource(R.string.table_delete), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -204,13 +218,13 @@ fun TableManageScreen(
             // 添加课表按钮
             Button(
                 onClick = onAdd,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(48.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.screenH).height(AppSizes.control),
                 shape = AppShapes.medium,
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
             ) {
                 Icon(Icons.Rounded.Add, null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.table_add_table), fontSize = 15.sp)
+                Text(stringResource(R.string.table_add_table), style = MaterialTheme.typography.labelLarge)
             }
 
             Spacer(Modifier.height(32.dp))

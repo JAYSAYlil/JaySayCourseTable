@@ -2,7 +2,9 @@
 
 package com.jaysay.coursetable.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -12,6 +14,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
@@ -21,6 +25,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import com.jaysay.coursetable.R
 import com.jaysay.coursetable.ui.theme.AppShapes
+import com.jaysay.coursetable.ui.theme.Motion
+import com.jaysay.coursetable.ui.theme.pressScale
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -91,9 +97,9 @@ fun AppAlertDialog(onDismissRequest: () -> Unit, confirmButton: @Composable () -
     AppDialog(onDismissRequest, properties) {
         Surface(modifier.widthIn(max = 520.dp), shape = shape, color = containerColor,
             tonalElevation = 0.dp) {
-            Column(Modifier.padding(top = 20.dp)) {
+            Column(Modifier.padding(top = 22.dp)) {
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    .padding(horizontal = 22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (icon != null) Box(Modifier.fillMaxWidth(), Alignment.Center) { icon() }
                     if (title != null) ProvideTextStyle(MaterialTheme.typography.titleLarge) { title() }
                     if (text != null) ProvideTextStyle(MaterialTheme.typography.bodyMedium) { text() }
@@ -101,8 +107,9 @@ fun AppAlertDialog(onDismissRequest: () -> Unit, confirmButton: @Composable () -
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f), thickness = 0.5.dp)
                 // Wrap on narrow/freeform windows and at large font sizes instead of clipping actions.
-                FlowRow(Modifier.fillMaxWidth().padding(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)) {
+                FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     dismissButton?.invoke()
                     confirmButton()
                 }
@@ -142,9 +149,46 @@ fun AppDropdownMenu(expanded: Boolean, onDismissRequest: () -> Unit, modifier: M
     containerColor: Color = MaterialTheme.colorScheme.surface, tonalElevation: Dp = 0.dp,
     shadowElevation: Dp = 12.dp,
     border: BorderStroke? = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+    transformOrigin: TransformOrigin = TransformOrigin(1f, 0f),
     content: @Composable ColumnScope.() -> Unit) {
     DropdownMenu(expanded, onDismissRequest, modifier, offset,
         shape = shape, containerColor = containerColor,
-        tonalElevation = 0.dp, shadowElevation = shadowElevation,
-        border = border, content = content)
+        tonalElevation = tonalElevation, shadowElevation = shadowElevation, border = border) {
+        val progress = remember { Animatable(0f) }
+        val opacity = remember { Animatable(0f) }
+        LaunchedEffect(expanded) {
+            if (expanded) {
+                progress.snapTo(0f)
+                opacity.snapTo(0f)
+                launch { opacity.animateTo(1f, Motion.eased(Motion.DURATION_SHORT)) }
+                progress.animateTo(1f, Motion.snappy())
+            }
+        }
+        Column(Modifier.graphicsLayer {
+            this.transformOrigin = transformOrigin
+            scaleX = 0.90f + 0.10f * progress.value
+            scaleY = scaleX
+            translationY = 6.dp.toPx() * (progress.value - 1f)
+            alpha = opacity.value
+        }, content = content)
+    }
+}
+
+@Composable
+fun AppDropdownMenuItem(
+    text: @Composable () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true
+) {
+    val source = remember { MutableInteractionSource() }
+    DropdownMenuItem(
+        text = text, onClick = onClick,
+        modifier = modifier.heightIn(min = 48.dp).pressScale(source, 0.97f),
+        leadingIcon = leadingIcon, trailingIcon = trailingIcon, enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        interactionSource = source
+    )
 }

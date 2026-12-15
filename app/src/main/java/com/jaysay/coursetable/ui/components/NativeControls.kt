@@ -3,10 +3,13 @@
 package com.jaysay.coursetable.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -26,6 +29,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.error
@@ -43,11 +47,11 @@ import com.jaysay.coursetable.R
 fun AppButton(
     onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
     shape: Shape = AppShapes.small, colors: ButtonColors = ButtonDefaults.buttonColors(),
-    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 18.dp, vertical = 11.dp),
     content: @Composable RowScope.() -> Unit
 ) {
     val source = remember { MutableInteractionSource() }
-    androidx.compose.material3.Button(onClick, modifier.pressScale(source), enabled, shape,
+    androidx.compose.material3.Button(onClick, modifier.defaultMinSize(minHeight = 44.dp).pressScale(source), enabled, shape,
         colors, elevation = null, contentPadding = contentPadding, interactionSource = source, content = content)
 }
 
@@ -55,11 +59,11 @@ fun AppButton(
 fun AppTextButton(
     onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
     shape: Shape = AppShapes.small, colors: ButtonColors = ButtonDefaults.textButtonColors(),
-    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
     content: @Composable RowScope.() -> Unit
 ) {
     val source = remember { MutableInteractionSource() }
-    androidx.compose.material3.TextButton(onClick, modifier.pressScale(source), enabled, shape,
+    androidx.compose.material3.TextButton(onClick, modifier.defaultMinSize(minHeight = 44.dp).pressScale(source), enabled, shape,
         colors, contentPadding = contentPadding, interactionSource = source, content = content)
 }
 
@@ -67,7 +71,7 @@ fun AppTextButton(
 fun AppOutlinedButton(
     onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
     shape: Shape = AppShapes.small, colors: ButtonColors = ButtonDefaults.outlinedButtonColors(),
-    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 18.dp, vertical = 11.dp),
     content: @Composable RowScope.() -> Unit
 ) = AppButton(onClick, modifier, enabled, shape,
     colors.copy(containerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -77,7 +81,7 @@ fun AppOutlinedButton(
 fun AppFilledTonalButton(
     onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
     shape: Shape = AppShapes.small, colors: ButtonColors = ButtonDefaults.filledTonalButtonColors(),
-    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 18.dp, vertical = 11.dp),
     content: @Composable RowScope.() -> Unit
 ) = AppOutlinedButton(onClick, modifier, enabled, shape, colors, contentPadding, content)
 
@@ -85,22 +89,26 @@ fun AppFilledTonalButton(
 fun AppIconButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
     colors: IconButtonColors = IconButtonDefaults.iconButtonColors(), content: @Composable () -> Unit) {
     val source = remember { MutableInteractionSource() }
-    androidx.compose.material3.IconButton(onClick, modifier.pressScale(source), enabled, colors,
+    androidx.compose.material3.IconButton(onClick, modifier.pressScale(source, pressedScale = 0.90f), enabled, colors,
         interactionSource = source, content = content)
 }
 
 @Composable
 fun AppSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier,
     enabled: Boolean = true) {
-    val progress by animateFloatAsState(if (checked) 1f else 0f, Motion.interactive(), label = "switchThumb")
-    val track by animateColorAsState(if (checked) MaterialTheme.colorScheme.primary else
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f), Motion.eased(150), label = "switchTrack")
     val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val thumbWidth by animateDpAsState(if (pressed) 32.dp else 27.dp, Motion.snappy(), label = "thumbWidth")
+    val progress by animateFloatAsState(if (checked) 1f else 0f, Motion.snappy(), label = "switchThumb")
+    val track by animateColorAsState(if (checked) MaterialTheme.colorScheme.primary else
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f), Motion.eased(160), label = "switchTrack")
     Box(modifier.sizeIn(minWidth = 51.dp, minHeight = 48.dp)
+        .pressScale(source, 0.96f, pressedAlpha = 1f)
         .then(if (onCheckedChange == null) Modifier else Modifier.toggleable(checked, source, null,
             enabled, Role.Switch, onCheckedChange)).alpha(if (enabled) 1f else 0.4f), Alignment.Center) {
         Box(Modifier.size(51.dp, 31.dp).clip(CircleShape).background(track)) {
-            Box(Modifier.offset(x = 2.dp + 20.dp * progress, y = 2.dp).size(27.dp)
+            Box(Modifier.offset(x = 2.dp + (47.dp - thumbWidth) * progress.coerceIn(-0.04f, 1.04f), y = 2.dp)
+                .size(thumbWidth, 27.dp)
                 .shadow(2.dp, CircleShape).background(Color.White, CircleShape))
         }
     }
@@ -112,12 +120,20 @@ fun AppCheckbox(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifie
     val source = remember { MutableInteractionSource() }
     val color by animateColorAsState(if (checked) MaterialTheme.colorScheme.primary else Color.Transparent,
         Motion.eased(150), label = "checkFill")
+    val outline by animateColorAsState(if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+        Motion.eased(150), label = "checkBorder")
+    val checkScale by animateFloatAsState(if (checked) 1f else 0f, Motion.snappy(), label = "checkScale")
+    val checkAlpha by animateFloatAsState(if (checked) 1f else 0f, Motion.eased(120), label = "checkAlpha")
     Box(modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+        .pressScale(source, pressedScale = 0.88f)
         .then(if (onCheckedChange == null) Modifier else Modifier.toggleable(checked, source, null,
             enabled, Role.Checkbox, onCheckedChange)).alpha(if (enabled) 1f else 0.4f), Alignment.Center) {
-        Box(Modifier.size(23.dp).background(color, CircleShape).border(1.dp,
-            if (checked) color else MaterialTheme.colorScheme.outline, CircleShape), Alignment.Center) {
-            if (checked) Icon(Icons.Rounded.Check, null, Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onPrimary)
+        Box(Modifier.size(23.dp).background(color, CircleShape).border(1.dp, outline, CircleShape), Alignment.Center) {
+            Icon(Icons.Rounded.Check, null, Modifier.size(17.dp).graphicsLayer {
+                scaleX = checkScale.coerceAtLeast(0f)
+                scaleY = scaleX
+                alpha = checkAlpha
+            }, tint = MaterialTheme.colorScheme.onPrimary)
         }
     }
 }
@@ -128,12 +144,18 @@ fun AppRadioButton(selected: Boolean, onClick: (() -> Unit)?, modifier: Modifier
     val source = remember { MutableInteractionSource() }
     val accent = if (enabled) colors.selectedColor else colors.disabledSelectedColor
     val ring = if (enabled) colors.unselectedColor else colors.disabledUnselectedColor
+    val outline by animateColorAsState(if (selected) accent else ring, Motion.eased(150), label = "radioRing")
+    val dotScale by animateFloatAsState(if (selected) 1f else 0f, Motion.snappy(), label = "radioDot")
     Box(modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+        .pressScale(source, pressedScale = 0.88f)
         .then(if (onClick == null) Modifier else Modifier.selectable(selected, source, null, enabled,
             Role.RadioButton, onClick)), Alignment.Center) {
         // 未选中同样画出外环：否则整组选项里只有当前项可见，其余是空白。
-        Box(Modifier.size(22.dp).border(1.5.dp, if (selected) accent else ring, CircleShape), Alignment.Center) {
-            if (selected) Box(Modifier.size(11.dp).background(accent, CircleShape))
+        Box(Modifier.size(22.dp).border(1.5.dp, outline, CircleShape), Alignment.Center) {
+            Box(Modifier.size(11.dp).graphicsLayer {
+                scaleX = dotScale.coerceAtLeast(0f)
+                scaleY = scaleX
+            }.background(accent, CircleShape))
         }
     }
 }
@@ -145,12 +167,13 @@ fun AppFilterChip(selected: Boolean, onClick: () -> Unit, label: @Composable () 
     val source = remember { MutableInteractionSource() }
     val fill by animateColorAsState(if (selected) MaterialTheme.colorScheme.primary else
         MaterialTheme.colorScheme.surfaceVariant, Motion.eased(150), label = "selectionFill")
-    CompositionLocalProvider(LocalContentColor provides if (selected) MaterialTheme.colorScheme.onPrimary
-        else MaterialTheme.colorScheme.onSurface) {
+    val contentColor by animateColorAsState(if (selected) MaterialTheme.colorScheme.onPrimary else
+        MaterialTheme.colorScheme.onSurface, Motion.eased(150), label = "selectionText")
+    CompositionLocalProvider(LocalContentColor provides contentColor) {
         ProvideTextStyle(MaterialTheme.typography.labelLarge) {
-            Row(modifier.defaultMinSize(minHeight = 40.dp).pressScale(source).clip(shape).background(fill)
+            Row(modifier.defaultMinSize(minHeight = 42.dp).pressScale(source, 0.94f).clip(shape).background(fill)
                 .selectable(selected, source, null, enabled, Role.Tab, onClick)
-                .alpha(if (enabled) 1f else 0.4f).padding(horizontal = 8.dp),
+                .alpha(if (enabled) 1f else 0.4f).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                 leadingIcon?.invoke()
                 label()
@@ -184,6 +207,19 @@ fun AppTextField(value: String, onValueChange: (String) -> Unit, modifier: Modif
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default, keyboardActions: KeyboardActions = KeyboardActions.Default,
     singleLine: Boolean = false, maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE, minLines: Int = 1,
     shape: Shape = AppShapes.input, colors: TextFieldColors = OutlinedTextFieldDefaults.colors()) {
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val scheme = MaterialTheme.colorScheme
+    val outline by animateColorAsState(when {
+        !focused -> Color.Transparent
+        isError -> scheme.error
+        else -> scheme.primary
+    }, Motion.eased(160), label = "fieldBorder")
+    val fill by animateColorAsState(when {
+        isError -> scheme.error.copy(alpha = 0.08f)
+        focused -> scheme.primary.copy(alpha = 0.08f)
+        else -> scheme.surfaceVariant
+    }, Motion.eased(160), label = "fieldFill")
     val foreground = when {
         !enabled -> colors.disabledTextColor
         isError -> colors.errorTextColor
@@ -192,16 +228,15 @@ fun AppTextField(value: String, onValueChange: (String) -> Unit, modifier: Modif
     val errorDescription = stringResource(R.string.input_error_accessibility)
     BasicTextField(value, onValueChange,
         modifier = modifier.defaultMinSize(minHeight = 56.dp).clip(shape)
-            .background(if (isError) MaterialTheme.colorScheme.error.copy(alpha = 0.08f)
-                else MaterialTheme.colorScheme.surfaceVariant).alpha(if (enabled) 1f else 0.5f)
+            .background(fill).border(1.25.dp, outline, shape).alpha(if (enabled) 1f else 0.5f)
             .semantics { if (isError) error(errorDescription) },
-        enabled = enabled, readOnly = readOnly,
+        enabled = enabled, readOnly = readOnly, interactionSource = source,
         textStyle = textStyle.merge(TextStyle(color = foreground)),
         visualTransformation = visualTransformation, keyboardOptions = keyboardOptions,
         keyboardActions = keyboardActions, singleLine = singleLine, maxLines = maxLines, minLines = minLines,
         cursorBrush = SolidColor(if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary),
         decorationBox = { input ->
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.Center) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.Center) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     leadingIcon?.invoke()
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {

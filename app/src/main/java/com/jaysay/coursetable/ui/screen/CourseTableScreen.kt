@@ -1,5 +1,5 @@
 package com.jaysay.coursetable.ui.screen
-import com.jaysay.coursetable.ui.components.AppDropdownMenu as DropdownMenu
+import com.jaysay.coursetable.ui.components.AppDropdownMenu
 import com.jaysay.coursetable.ui.components.AppTextButton as TextButton
 import com.jaysay.coursetable.ui.components.AppIconButton as IconButton
 
@@ -11,7 +11,14 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.text.style.TextOverflow
+import com.jaysay.coursetable.ui.theme.pressScale
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -49,7 +56,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.EditCalendar
 import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenuItem
+import com.jaysay.coursetable.ui.components.AppDropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -280,21 +287,18 @@ fun CourseTableScreen(
     }
 
     var viewMenuExpanded by remember { mutableStateOf(false) }
-    val visibleDays = remember(viewMode, focusedDay) {
-        when (viewMode) {
-            ScheduleViewMode.WEEK -> (1..7).toList()
-            ScheduleViewMode.WORK_WEEK -> (1..5).toList()
-            ScheduleViewMode.DAY -> listOf(focusedDay.coerceIn(1, 7))
-            ScheduleViewMode.MONTH -> (1..7).toList()
-        }
+    fun visibleDaysFor(mode: ScheduleViewMode) = when (mode) {
+        ScheduleViewMode.WORK_WEEK -> (1..5).toList()
+        ScheduleViewMode.DAY -> listOf(focusedDay.coerceIn(1, 7))
+        ScheduleViewMode.WEEK, ScheduleViewMode.MONTH -> (1..7).toList()
     }
     // 不显示时间段模式只留“节数 + 节”，栏位可以明显收窄（省下的宽度全部给课程列）。
-    val timeWidth = if (hideTimeSlots) when (viewMode) {
+    fun timeWidthFor(mode: ScheduleViewMode) = if (hideTimeSlots) when (mode) {
         ScheduleViewMode.WEEK -> 26.dp
         ScheduleViewMode.WORK_WEEK -> 26.dp
         ScheduleViewMode.DAY -> 30.dp
         ScheduleViewMode.MONTH -> 26.dp
-    } else when (viewMode) {
+    } else when (mode) {
         ScheduleViewMode.WEEK -> 46.dp
         ScheduleViewMode.WORK_WEEK -> 50.dp
         ScheduleViewMode.DAY -> 64.dp
@@ -302,7 +306,7 @@ fun CourseTableScreen(
     }
     // The seven-day columns are narrow, so they need more vertical room to show
     // course, teacher and classroom text without truncation.
-    val cellHeight = when (viewMode) {
+    fun cellHeightFor(mode: ScheduleViewMode) = when (mode) {
         ScheduleViewMode.WEEK -> 106.dp
         ScheduleViewMode.WORK_WEEK -> 116.dp
         ScheduleViewMode.DAY -> 100.dp
@@ -498,68 +502,79 @@ fun CourseTableScreen(
                                 modifier = Modifier.size(27.dp)
                             )
                         }
-                        Column(
+                        AnimatedContent(
+                            targetState = viewMode == ScheduleViewMode.MONTH,
                             modifier = Modifier.weight(1f),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            if (viewMode == ScheduleViewMode.MONTH) {
-                                Text(
-                                    text = stringResource(
-                                        if (largeNavigationText) R.string.month_header_stacked else R.string.month_header_title,
-                                        monthAnchorDate.year,
-                                        monthAnchorDate.monthValue
-                                    ),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp,
-                                    lineHeight = 17.sp,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = if (largeNavigationText) 2 else 1
-                                )
-                                Text(
-                                    text = stringResource(if (largeNavigationText) R.string.month_course_count_short else R.string.month_course_count, monthCourseCount),
-                                    modifier = Modifier.fillMaxWidth().testTag("month-course-count"),
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 10.sp,
-                                    lineHeight = 13.sp,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1
-                                )
-                            } else {
-                                Text(
-                                    text = stringResource(R.string.course_week_number, displayedWeek),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1
-                                )
+                            contentAlignment = Alignment.Center,
+                            transitionSpec = {
+                                (fadeIn(Motion.eased(150)) + slideInVertically(Motion.snappy()) { it / 5 }) togetherWith
+                                    fadeOut(Motion.exitEased(100))
+                            },
+                            label = "navigationTitle"
+                        ) { monthTitle ->
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                if (monthTitle) {
+                                    Text(
+                                        text = stringResource(
+                                            if (largeNavigationText) R.string.month_header_stacked else R.string.month_header_title,
+                                            monthAnchorDate.year,
+                                            monthAnchorDate.monthValue
+                                        ),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        lineHeight = 17.sp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = if (largeNavigationText) 2 else 1
+                                    )
+                                    Text(
+                                        text = stringResource(if (largeNavigationText) R.string.month_course_count_short else R.string.month_course_count, monthCourseCount),
+                                        modifier = Modifier.fillMaxWidth().testTag("month-course-count"),
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 10.sp,
+                                        lineHeight = 13.sp,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        overflow = TextOverflow.Ellipsis, maxLines = 1
+                                    )
+                                } else {
+                                    Text(
+                                        text = stringResource(R.string.course_week_number, displayedWeek),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        overflow = TextOverflow.Ellipsis, maxLines = 1
+                                    )
+                                    Text(
+                                        text = when {
+                                            weekStatus.suspended && weekStatus.label != null -> stringResource(
+                                                R.string.course_week_label_suspended, weekStatus.label
+                                            )
+                                            weekStatus.suspended -> stringResource(R.string.course_calendar_context_suspended)
+                                            weekStatus.label != null -> stringResource(
+                                                R.string.course_week_label_count, weekStatus.label, weekCourses.size
+                                            )
+                                            weekStatus.dateAdjustmentCount > 0 -> stringResource(
+                                                R.string.course_week_adjustment_count,
+                                                weekCourses.size,
+                                                weekStatus.dateAdjustmentCount
+                                            )
+                                            else -> stringResource(R.string.course_week_course_count, weekCourses.size) +
+                                                if ((if (viewMode == ScheduleViewMode.DAY) displayedWeek else currentWeek) == todayWeek) {
+                                                    stringResource(R.string.course_week_today_suffix)
+                                                } else ""
+                                            },
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 10.sp,
+                                        color = if ((if (viewMode == ScheduleViewMode.DAY) displayedWeek else currentWeek) == todayWeek) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        overflow = TextOverflow.Ellipsis, maxLines = 1
+                                    )
+                                }
                             }
-                            if (viewMode != ScheduleViewMode.MONTH) Text(
-                                text = when {
-                                    weekStatus.suspended && weekStatus.label != null -> stringResource(
-                                        R.string.course_week_label_suspended, weekStatus.label
-                                    )
-                                    weekStatus.suspended -> stringResource(R.string.course_calendar_context_suspended)
-                                    weekStatus.label != null -> stringResource(
-                                        R.string.course_week_label_count, weekStatus.label, weekCourses.size
-                                    )
-                                    weekStatus.dateAdjustmentCount > 0 -> stringResource(
-                                        R.string.course_week_adjustment_count,
-                                        weekCourses.size,
-                                        weekStatus.dateAdjustmentCount
-                                    )
-                                    else -> stringResource(R.string.course_week_course_count, weekCourses.size) +
-                                        if ((if (viewMode == ScheduleViewMode.DAY) displayedWeek else currentWeek) == todayWeek) {
-                                            stringResource(R.string.course_week_today_suffix)
-                                        } else ""
-                                    },
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 10.sp,
-                                color = if ((if (viewMode == ScheduleViewMode.DAY) displayedWeek else currentWeek) == todayWeek) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
                         }
                         IconButton(
                             onClick = {
@@ -592,9 +607,12 @@ fun CourseTableScreen(
                     }
                 }
                 Box {
+                    val viewBtnInteraction = remember { MutableInteractionSource() }
                     Surface(
                         onClick = { viewMenuExpanded = true },
-                        modifier = Modifier.width(70.dp).fillMaxHeight().testTag("view-mode-button"),
+                        interactionSource = viewBtnInteraction,
+                        modifier = Modifier.width(70.dp).fillMaxHeight().pressScale(viewBtnInteraction, 0.94f)
+                            .testTag("view-mode-button"),
                         shape = AppShapes.medium,
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (dark) 0.92f else 0.78f),
                         border = BorderStroke(
@@ -620,8 +638,9 @@ fun CourseTableScreen(
                             )
                         }
                     }
-                    DropdownMenu(
+                    AppDropdownMenu(
                         expanded = viewMenuExpanded,
+                        transformOrigin = TransformOrigin(1f, 0f),
                         onDismissRequest = { viewMenuExpanded = false },
                         shape = AppShapes.medium,
                         containerColor = MaterialTheme.colorScheme.surface,
@@ -633,7 +652,7 @@ fun CourseTableScreen(
                         )
                     ) {
                         ScheduleViewMode.entries.forEach { mode ->
-                            DropdownMenuItem(
+                            AppDropdownMenuItem(
                                 modifier = Modifier.testTag("view-mode-${mode.name.lowercase()}"),
                                 text = {
                                     Text(
@@ -677,7 +696,11 @@ fun CourseTableScreen(
                 }
             }
 
-            if (viewMode != ScheduleViewMode.MONTH) {
+            AnimatedVisibility(
+                visible = viewMode != ScheduleViewMode.MONTH,
+                enter = expandVertically(Motion.interactiveCriticallyDamped()) + fadeIn(Motion.eased(160)),
+                exit = shrinkVertically(Motion.interactiveCriticallyDamped()) + fadeOut(Motion.exitEased(100))
+            ) {
                 val animatedWeekProgress by animateFloatAsState(
                     targetValue = displayedWeek.toFloat() / totalWeeks.coerceAtLeast(1),
                     animationSpec = Motion.interactive(),
@@ -686,24 +709,24 @@ fun CourseTableScreen(
                 // 周进度标尺：品牌双色渐变胶囊 + 当前周光点，替代 2dp 单色细条。
                 WeekProgressRuler(
                     progress = animatedWeekProgress,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                 )
             }
 
             // 停课/特殊安排提示条：切到相关周次时快速展开淡入，离开时立即收起。
-            // 快速左右滑周时提示条会连续进出，必须用短补间（收起 100ms/展开 180ms），
-            // 弹簧的低刚度拖尾会让板块在连续翻周时显得反应迟钝。
             AnimatedVisibility(
                 visible = weekStatus.hasCalendarContext,
-                enter = fadeIn(tween(Motion.DURATION_SHORT, easing = Motion.standard)) +
-                    expandVertically(Motion.momentum()),
-                exit = fadeOut(tween(90, easing = Motion.exit)) +
-                    shrinkVertically(Motion.interactive())
+                enter = expandVertically(Motion.interactiveCriticallyDamped()) + fadeIn(Motion.eased(Motion.DURATION_SHORT)),
+                exit = shrinkVertically(Motion.interactiveCriticallyDamped()) + fadeOut(Motion.exitEased(90))
             ) {
                 CalendarContextStrip(weekStatus, onCalendarContextClick)
             }
 
-            if (viewMode == ScheduleViewMode.DAY) {
+            AnimatedVisibility(
+                visible = viewMode == ScheduleViewMode.DAY,
+                enter = expandVertically(Motion.interactiveCriticallyDamped()) + fadeIn(Motion.eased(160)),
+                exit = shrinkVertically(Motion.interactiveCriticallyDamped()) + fadeOut(Motion.exitEased(100))
+            ) {
                 val chipDate = dayPreviewDate
                 val chipWeek = TimeUtils.semesterWeekOrNull(semesterStart, totalWeeks, chipDate)
                 DayChipRow(
@@ -733,8 +756,9 @@ fun CourseTableScreen(
                     dayStatuses
                 }
                 DayHeader(
-                    visibleDays = if (viewMode == ScheduleViewMode.DAY) listOf(headerDate.dayOfWeek.value) else visibleDays,
-                    timeWidth = timeWidth,
+                    visibleDays = if (viewMode == ScheduleViewMode.DAY) listOf(headerDate.dayOfWeek.value)
+                        else remember(viewMode) { visibleDaysFor(viewMode) },
+                    timeWidth = timeWidthFor(viewMode),
                     currentWeek = if (viewMode == ScheduleViewMode.DAY) headerWeek else currentWeek,
                     semesterStart = semesterStart,
                     isTodayWeek = if (viewMode == ScheduleViewMode.DAY) headerWeek == todayWeek && todayWeek > 0 else isTodayWeek,
@@ -764,146 +788,169 @@ fun CourseTableScreen(
                 onAddCourseClick = if (readOnlyMessage == null) onAddCourseClick else ({}),
                 readOnly = readOnlyMessage != null
             )
-        } else if (viewMode == ScheduleViewMode.MONTH) {
-            // 月视图：左右滑动按月翻页，跨度为开学月份到学期最后一个月；
-            // 头部胶囊显示“某年某月”，月内课程格沿用周视图同口径。
-            val monthPagerState = rememberPagerState(
-                initialPage = monthAnchorIndex.coerceIn(0, monthCount - 1)
-            ) { monthCount }
-            // Pager 是月份显示的唯一真源；锚点只用于外部按钮/定位今天的跳转请求。
-            // 用 currentPage 做目标判断，避免 settledPage 更新与重组之间重复启动动画。
-            LaunchedEffect(monthAnchorEpoch, monthCount) {
-                if (monthAnchorEpoch == 0L) return@LaunchedEffect
-                // 外部跳转不能抢占用户正在进行的拖拽；若请求发生在拖拽期间，
-                // 等待 Pager 空闲后再处理最新目标，避免请求被静默丢弃。
-                snapshotFlow { monthPagerState.isScrollInProgress }
-                    .first { isScrolling -> !isScrolling }
-                val target = monthIndexOf(LocalDate.ofEpochDay(monthAnchorEpoch))
-                    .coerceIn(0, monthCount - 1)
-                if (monthPagerState.currentPage != target && !monthPagerState.isScrollInProgress) {
-                    monthPagerState.animateScrollToPage(target)
+        } else {
+            val weekScroll = rememberSaveable(
+                viewMode == ScheduleViewMode.WEEK || viewMode == ScheduleViewMode.WORK_WEEK,
+                saver = ScrollState.Saver
+            ) { ScrollState(0) }
+            AnimatedContent(
+                targetState = viewMode,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                transitionSpec = {
+                    (fadeIn(Motion.eased(180)) + scaleIn(Motion.interactive(), 0.985f)) togetherWith
+                        fadeOut(Motion.exitEased(110))
+                },
+                label = "viewModeContent"
+            ) { mode ->
+                val active = mode == viewMode
+                if (mode == ScheduleViewMode.MONTH) {
+                    // 月视图：左右滑动按月翻页，跨度为开学月份到学期最后一个月；
+                    // 头部胶囊显示“某年某月”，月内课程格沿用周视图同口径。
+                    val monthPagerState = rememberPagerState(
+                        initialPage = monthAnchorIndex.coerceIn(0, monthCount - 1)
+                    ) { monthCount }
+                    // Pager 是月份显示的唯一真源；锚点只用于外部按钮/定位今天的跳转请求。
+                    // 用 currentPage 做目标判断，避免 settledPage 更新与重组之间重复启动动画。
+                    LaunchedEffect(monthAnchorEpoch, monthCount, active) {
+                        if (!active) return@LaunchedEffect
+                        if (monthAnchorEpoch == 0L) return@LaunchedEffect
+                        // 外部跳转不能抢占用户正在进行的拖拽；若请求发生在拖拽期间，
+                        // 等待 Pager 空闲后再处理最新目标，避免请求被静默丢弃。
+                        snapshotFlow { monthPagerState.isScrollInProgress }
+                            .first { isScrolling -> !isScrolling }
+                        val target = monthIndexOf(LocalDate.ofEpochDay(monthAnchorEpoch))
+                            .coerceIn(0, monthCount - 1)
+                        if (monthPagerState.currentPage != target && !monthPagerState.isScrollInProgress) {
+                            monthPagerState.animateScrollToPage(target, animationSpec = Motion.interactive())
+                        }
+                    }
+                    val monthHapticView = LocalView.current
+                    var skipInitialMonthHaptic by remember { mutableStateOf(true) }
+                    // collect 协程捕获的 monthAnchorEpoch 是首次组合的旧值；滑动落定后外部
+                    // 状态已是最新，若与旧值比较会误判并回滚月份锚点。rememberUpdatedState
+                    // 保证协程内永远读到最新值（与日视图翻页器同一修复模式）。
+                    val currentMonthAnchor by androidx.compose.runtime.rememberUpdatedState(monthAnchorEpoch)
+                    LaunchedEffect(monthPagerState, active) {
+                        if (!active) return@LaunchedEffect
+                        snapshotFlow { monthPagerState.settledPage }
+                            .distinctUntilChanged()
+                            .collect { page ->
+                                val epoch = monthOf(page).toEpochDay()
+                                if (epoch != currentMonthAnchor) {
+                                    monthAnchorEpoch = epoch
+                                }
+                                if (skipInitialMonthHaptic) {
+                                    skipInitialMonthHaptic = false
+                                } else {
+                                    monthHapticView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                                }
+                            }
+                    }
+                    val monthFling = PagerDefaults.flingBehavior(
+                        state = monthPagerState,
+                        // 月视图同样保持“一次手势一页”，避免快速甩动越过月份后
+                        // 外部锚点回写与 Pager 产生竞态。
+                        pagerSnapDistance = PagerSnapDistance.atMost(1),
+                        snapAnimationSpec = spring(dampingRatio = 1f, stiffness = 520f),
+                        decayAnimationSpec = exponentialDecay(frictionMultiplier = 8f)
+                    )
+                    HorizontalPager(
+                        state = monthPagerState,
+                        flingBehavior = monthFling,
+                        modifier = Modifier.fillMaxSize().testTag("month-swipe-area"),
+                        // 月份页面内容是纯快照，关闭额外预加载可避免页面重组时复用旧月份状态。
+                        beyondViewportPageCount = 0,
+                        key = { page -> monthOf(page).toEpochDay() }
+                    ) { page ->
+                        val pageMonthStart = monthOf(page)
+                        MonthGrid(
+                            modifier = Modifier.fillMaxSize().testTag("month-grid"),
+                            courses = displayedCourses,
+                            courseColors = colorMap,
+                            monthStart = pageMonthStart,
+                            totalWeeks = totalWeeks,
+                            semesterStart = semesterStart,
+                            excludedWeekSet = excludedWeekSet,
+                            dateExceptions = dateExceptions,
+                            weekLabels = weekLabels,
+                            dark = dark,
+                            onDayClick = { date ->
+                                // 点击某天：跳到该天所在周并切到单日视图；记住来源月供返回使用。
+                                dayOpenedFromMonth = true
+                                monthAnchorEpoch = pageMonthStart.toEpochDay()
+                                requestDayDate(date)
+                                onWeekChange(TimeUtils.semesterWeekOrNull(semesterStart, totalWeeks, date) ?: 1)
+                                onFocusedDayChange(date.dayOfWeek.value)
+                                onViewModeChange(ScheduleViewMode.DAY)
+                            }
+                        )
+                    }
+                } else if (mode == ScheduleViewMode.DAY) {
+                    // 日视图：左右滑动按天翻页，一周滑完自动切到下一周。
+                    // 周次/星期回写副作用只在日视图可见时激活（见 DayViewControllerEffects）。
+                    dayController?.let { controller ->
+                        if (active) {
+                            DayViewControllerEffects(
+                                controller = controller,
+                                semesterStart = semesterStart,
+                                totalWeeks = totalWeeks,
+                                onWeekChange = onWeekChange,
+                                onFocusedDayChange = onFocusedDayChange
+                            )
+                        }
+                        DaySchedulePager(
+                            modifier = Modifier.fillMaxSize(),
+                            controller = controller,
+                            displayedCourses = displayedCourses,
+                            colorMap = colorMap,
+                            timeWidth = timeWidthFor(mode),
+                            cellHeight = cellHeightFor(mode),
+                            totalWeeks = totalWeeks,
+                            onCourseClick = onCourseClick,
+                            onEmptyCellClick = if (readOnlyMessage == null) onAddCourseAt else ({ _, _ -> }),
+                            periodTimes = periodTimes,
+                            dark = dark,
+                            hasCustomBackground = customBackground != null,
+                            weekCardCompactInfo = weekCardCompactInfo,
+                            hideTimeSlots = hideTimeSlots,
+                            semesterStart = semesterStart,
+                            excludedWeekSet = excludedWeekSet,
+                            dateExceptions = dateExceptions
+                        )
+                    }
+                } else {
+                    WeekPagerSection(
+                        modifier = Modifier.fillMaxSize(),
+                        active = active,
+                        scrollState = weekScroll,
+                        displayedCourses = displayedCourses,
+                        displayedCoursesByDay = displayedCoursesByDay,
+                        colorMap = colorMap,
+                        visibleDays = remember(mode) { visibleDaysFor(mode) },
+                        timeWidth = timeWidthFor(mode),
+                        cellHeight = cellHeightFor(mode),
+                        currentWeek = currentWeek,
+                        totalWeeks = totalWeeks,
+                        onWeekChange = onWeekChange,
+                        onCourseClick = onCourseClick,
+                        onEmptyCellClick = if (readOnlyMessage == null) onAddCourseAt else ({ _, _ -> }),
+                        periodTimes = periodTimes,
+                        dark = dark,
+                        todayWeek = todayWeek,
+                        todayDow = todayDow,
+                        viewMode = mode,
+                        hasCustomBackground = customBackground != null,
+                        weekCardCompactInfo = weekCardCompactInfo,
+                        hideTimeSlots = hideTimeSlots,
+                        searchQuery = searchQuery,
+                        onClearSearch = { searchQuery = "" },
+                        semesterStart = semesterStart,
+                        excludedWeekSet = excludedWeekSet,
+                        dateExceptions = dateExceptions,
+                        weekLabels = weekLabels
+                    )
                 }
             }
-            val monthHapticView = LocalView.current
-            var skipInitialMonthHaptic by remember { mutableStateOf(true) }
-            // collect 协程捕获的 monthAnchorEpoch 是首次组合的旧值；滑动落定后外部
-            // 状态已是最新，若与旧值比较会误判并回滚月份锚点。rememberUpdatedState
-            // 保证协程内永远读到最新值（与日视图翻页器同一修复模式）。
-            val currentMonthAnchor by androidx.compose.runtime.rememberUpdatedState(monthAnchorEpoch)
-            LaunchedEffect(monthPagerState) {
-                snapshotFlow { monthPagerState.settledPage }
-                    .distinctUntilChanged()
-                    .collect { page ->
-                        val epoch = monthOf(page).toEpochDay()
-                        if (epoch != currentMonthAnchor) {
-                            monthAnchorEpoch = epoch
-                        }
-                        if (skipInitialMonthHaptic) {
-                            skipInitialMonthHaptic = false
-                        } else {
-                            monthHapticView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-                        }
-                    }
-            }
-            val monthFling = PagerDefaults.flingBehavior(
-                state = monthPagerState,
-                // 月视图同样保持“一次手势一页”，避免快速甩动越过月份后
-                // 外部锚点回写与 Pager 产生竞态。
-                pagerSnapDistance = PagerSnapDistance.atMost(1),
-                snapAnimationSpec = spring(dampingRatio = 1f, stiffness = 520f),
-                decayAnimationSpec = exponentialDecay(frictionMultiplier = 8f)
-            )
-            HorizontalPager(
-                state = monthPagerState,
-                flingBehavior = monthFling,
-                modifier = Modifier.fillMaxWidth().weight(1f).testTag("month-swipe-area"),
-                // 月份页面内容是纯快照，关闭额外预加载可避免页面重组时复用旧月份状态。
-                beyondViewportPageCount = 0,
-                key = { page -> monthOf(page).toEpochDay() }
-            ) { page ->
-                val pageMonthStart = monthOf(page)
-                MonthGrid(
-                    modifier = Modifier.fillMaxSize().testTag("month-grid"),
-                    courses = displayedCourses,
-                    courseColors = colorMap,
-                    monthStart = pageMonthStart,
-                    totalWeeks = totalWeeks,
-                    semesterStart = semesterStart,
-                    excludedWeekSet = excludedWeekSet,
-                    dateExceptions = dateExceptions,
-                    weekLabels = weekLabels,
-                    dark = dark,
-                    onDayClick = { date ->
-                        // 点击某天：跳到该天所在周并切到单日视图；记住来源月供返回使用。
-                        dayOpenedFromMonth = true
-                        monthAnchorEpoch = pageMonthStart.toEpochDay()
-                        requestDayDate(date)
-                        onWeekChange(TimeUtils.semesterWeekOrNull(semesterStart, totalWeeks, date) ?: 1)
-                        onFocusedDayChange(date.dayOfWeek.value)
-                        onViewModeChange(ScheduleViewMode.DAY)
-                    }
-                )
-            }
-        } else if (viewMode == ScheduleViewMode.DAY) {
-            // 日视图：左右滑动按天翻页，一周滑完自动切到下一周。
-            // 周次/星期回写副作用只在日视图可见时激活（见 DayViewControllerEffects）。
-            dayController?.let { controller ->
-                DayViewControllerEffects(
-                    controller = controller,
-                    semesterStart = semesterStart,
-                    totalWeeks = totalWeeks,
-                    onWeekChange = onWeekChange,
-                    onFocusedDayChange = onFocusedDayChange
-                )
-                DaySchedulePager(
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                    controller = controller,
-                    displayedCourses = displayedCourses,
-                    colorMap = colorMap,
-                    timeWidth = timeWidth,
-                    cellHeight = cellHeight,
-                    totalWeeks = totalWeeks,
-                    onCourseClick = onCourseClick,
-                    onEmptyCellClick = if (readOnlyMessage == null) onAddCourseAt else ({ _, _ -> }),
-                    periodTimes = periodTimes,
-                    dark = dark,
-                    hasCustomBackground = customBackground != null,
-                    weekCardCompactInfo = weekCardCompactInfo,
-                    hideTimeSlots = hideTimeSlots,
-                    semesterStart = semesterStart,
-                    excludedWeekSet = excludedWeekSet,
-                    dateExceptions = dateExceptions
-                )
-            }
-        } else {
-            WeekPagerSection(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                displayedCourses = displayedCourses,
-                displayedCoursesByDay = displayedCoursesByDay,
-                colorMap = colorMap,
-                visibleDays = visibleDays,
-                timeWidth = timeWidth,
-                cellHeight = cellHeight,
-                currentWeek = currentWeek,
-                totalWeeks = totalWeeks,
-                onWeekChange = onWeekChange,
-                onCourseClick = onCourseClick,
-                                onEmptyCellClick = if (readOnlyMessage == null) onAddCourseAt else ({ _, _ -> }),
-                periodTimes = periodTimes,
-                dark = dark,
-                todayWeek = todayWeek,
-                todayDow = todayDow,
-                viewMode = viewMode,
-                hasCustomBackground = customBackground != null,
-                weekCardCompactInfo = weekCardCompactInfo,
-                hideTimeSlots = hideTimeSlots,
-                searchQuery = searchQuery,
-                onClearSearch = { searchQuery = "" },
-                semesterStart = semesterStart,
-                excludedWeekSet = excludedWeekSet,
-                dateExceptions = dateExceptions,
-                weekLabels = weekLabels
-            )
         }
         }
     }
@@ -916,6 +963,8 @@ fun CourseTableScreen(
  */
 @Composable
 private fun WeekPagerSection(
+    active: Boolean,
+    scrollState: ScrollState,
     modifier: Modifier,
     displayedCourses: List<Course>,
     displayedCoursesByDay: Map<Int, List<Course>>,
@@ -951,7 +1000,8 @@ private fun WeekPagerSection(
 
     // 用户滑动结束后回写周次；外部（箭头/定位今天）改变周次时滚动到对应页。
     val weekHapticView = LocalView.current
-    LaunchedEffect(pagerState) {
+    LaunchedEffect(pagerState, active) {
+        if (!active) return@LaunchedEffect
         // 以效果启动时的落定页为基线：屏幕重回组合（课程详情返回、切视图）时的
         // 初始快照不回写共享周次，避免外部同步效果再把 Pager 拽向旧周（乱跳根源）。
         var lastSettledPage = pagerState.settledPage
@@ -964,18 +1014,24 @@ private fun WeekPagerSection(
             }
         }
     }
-    LaunchedEffect(currentWeek, totalWeeks) {
+    LaunchedEffect(currentWeek, totalWeeks, active) {
+        if (!active) return@LaunchedEffect
         val target = (currentWeek - 1).coerceIn(0, totalWeeks - 1)
         if (pagerState.settledPage != target && !pagerState.isScrollInProgress) {
-            pagerState.animateScrollToPage(target)
+            pagerState.animateScrollToPage(target, animationSpec = Motion.interactive())
         }
     }
 
     // 纵向滚动状态独立于周次：翻页时保持当前位置不重置，
     // 离开详情页或 Activity 重建时也能恢复到原位置。
-    val scrollState = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
     HorizontalPager(
         state = pagerState,
+        flingBehavior = PagerDefaults.flingBehavior(
+            state = pagerState,
+            pagerSnapDistance = PagerSnapDistance.atMost(1),
+            snapAnimationSpec = Motion.momentum(),
+            decayAnimationSpec = exponentialDecay(frictionMultiplier = 10f)
+        ),
         modifier = modifier.testTag("week-swipe-area"),
         key = { it + 1 },
         beyondViewportPageCount = 1
@@ -1007,78 +1063,91 @@ private fun WeekPagerSection(
                 }
             }
         }
-        when {
-            displayedStatus.suspended && displayedStatus.makeupCount == 0 -> {
-                Column(
-                    modifier = Modifier.fillMaxSize().padding(24.dp).testTag("suspended-week-content"),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        Icons.Rounded.EventBusy,
-                        null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(38.dp)
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        displayedStatus.label ?: stringResource(
-                            R.string.course_week_suspended, displayedWeek
-                        ),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        stringResource(R.string.course_week_suspended_hint),
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            displayedCourses.isEmpty() -> {
-                Column(
-                    modifier = Modifier.fillMaxSize().padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        stringResource(R.string.course_search_no_match, searchQuery),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    TextButton(onClick = onClearSearch) {
-                        Text(stringResource(R.string.course_search_clear))
+        val content = when {
+            displayedStatus.suspended && displayedStatus.makeupCount == 0 -> WeekContent.SUSPENDED
+            displayedCourses.isEmpty() -> WeekContent.NO_RESULTS
+            else -> WeekContent.GRID
+        }
+        AnimatedContent(
+            targetState = content,
+            transitionSpec = { fadeIn(Motion.eased(160)) togetherWith fadeOut(Motion.exitEased(100)) },
+            label = "weekContent"
+        ) { state ->
+            when (state) {
+                WeekContent.SUSPENDED -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(24.dp).testTag("suspended-week-content"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            Icons.Rounded.EventBusy,
+                            null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(38.dp)
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            displayedStatus.label ?: stringResource(
+                                R.string.course_week_suspended, displayedWeek
+                            ),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            stringResource(R.string.course_week_suspended_hint),
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
-            }
-            else -> {
-                Column(
-                    modifier = Modifier.fillMaxSize().verticalScroll(scrollState)
-                        .testTag(
-                            if (pageIndex == pagerState.settledPage) "schedule-scroll"
-                            else "schedule-scroll-$displayedWeek"
+                WeekContent.NO_RESULTS -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            stringResource(R.string.course_search_no_match, searchQuery),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                ) {
-                    TableGrid(
-                        courses = resolvedCourses,
-                        colorMap = colorMap,
-                        visibleDays = visibleDays,
-                        timeWidth = timeWidth,
-                        cellHeight = cellHeight,
-                        currentWeek = displayedWeek,
-                        onCourseClick = onCourseClick,
-                                                onEmptyCellClick = onEmptyCellClick,
-                        periodTimes = periodTimes,
-                        dark = dark,
-                        todayWeek = todayWeek,
-                        todayDow = todayDow,
-                        viewMode = viewMode,
-                        hasCustomBackground = hasCustomBackground,
-                        weekCardCompactInfo = weekCardCompactInfo,
-                        hideTimeSlots = hideTimeSlots
-                    )
+                        TextButton(onClick = onClearSearch) {
+                            Text(stringResource(R.string.course_search_clear))
+                        }
+                    }
+                }
+                WeekContent.GRID -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize().verticalScroll(scrollState)
+                            .testTag(
+                                if (pageIndex == pagerState.settledPage) "schedule-scroll"
+                                else "schedule-scroll-$displayedWeek"
+                            )
+                    ) {
+                        TableGrid(
+                            courses = resolvedCourses,
+                            colorMap = colorMap,
+                            visibleDays = visibleDays,
+                            timeWidth = timeWidth,
+                            cellHeight = cellHeight,
+                            currentWeek = displayedWeek,
+                            onCourseClick = onCourseClick,
+                            onEmptyCellClick = onEmptyCellClick,
+                            periodTimes = periodTimes,
+                            dark = dark,
+                            todayWeek = todayWeek,
+                            todayDow = todayDow,
+                            viewMode = viewMode,
+                            hasCustomBackground = hasCustomBackground,
+                            weekCardCompactInfo = weekCardCompactInfo,
+                            hideTimeSlots = hideTimeSlots
+                        )
+                    }
                 }
             }
         }
     }
 }
+
+private enum class WeekContent { SUSPENDED, NO_RESULTS, GRID }

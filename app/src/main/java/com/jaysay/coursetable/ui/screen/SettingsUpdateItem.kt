@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -66,11 +67,15 @@ private fun UpdateCheckSettingsContent(context: Context) {
                         hasNewer -> stringResource(R.string.settings_update_available, result.latestVersion.orEmpty(), currentVersion)
                         else -> stringResource(R.string.settings_update_latest, currentVersion)
                     },
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
             },
             text = {
-                Text(if (result.error != null) result.error else stringResource(R.string.settings_check_update_subtitle))
+                Text(
+                    result.error ?: stringResource(R.string.settings_check_update_subtitle),
+                    style = MaterialTheme.typography.bodyMedium
+                )
             },
             confirmButton = {
                 if (hasNewer && result.releaseUrl != null) {
