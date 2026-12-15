@@ -31,17 +31,24 @@ jobs:
             echo '::error::The runner cannot read and write /dev/kvm.'
             exit 1
           fi
+          # Check that KVM can create a VM before the action installs the Android SDK.
+          python3 - <<'PYKVM'
+          import fcntl
+          import os
+
+          KVM_GET_API_VERSION = 0xAE00
+          KVM_CREATE_VM = 0xAE01
+          try:
+              with open("/dev/kvm", "r+b", buffering=0) as kvm:
+                  if fcntl.ioctl(kvm, KVM_GET_API_VERSION, 0) != 12:
+                      raise OSError("unexpected KVM API version")
+                  os.close(fcntl.ioctl(kvm, KVM_CREATE_VM, 0))
+          except OSError as exc:
+              raise SystemExit(f"::error::KVM virtual machine could not be created: {exc}") from None
+          PYKVM
           if [[ "$(dpkg-query -W -f='${db:Status-Status}' libpulse0 2>/dev/null)" != installed ]]; then
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends libpulse0
-          fi
-          emulator="${ANDROID_HOME:?Android SDK location is missing}/emulator/emulator"
-          if [[ ! -x "$emulator" ]]; then
-            sdkmanager emulator
-          fi
-          if ! "$emulator" -accel-check; then
-            echo '::error::Android Emulator cannot use KVM on this runner.'
-            exit 1
           fi
       - name: Run API 34 instrumentation tests
         uses: reactivecircus/android-emulator-runner@v2
@@ -55,4 +62,5 @@ jobs:
           # 启动超时退回默认值，计划任务里的 API 34 作业就停在 "Timeout waiting for emulator to boot."。
           emulator-boot-timeout: 900
           emulator-options: -no-window -no-snapshot -no-audio -gpu swiftshader_indirect
+          disable-linux-hw-accel: false
           script: ./gradlew --stacktrace :app:connectedDebugAndroidTest
