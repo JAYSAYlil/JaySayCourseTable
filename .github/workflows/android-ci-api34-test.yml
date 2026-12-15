@@ -1,75 +1,37 @@
-name: Android CI API 29 diagnostic verification
+name: Restore the original Android CI
 on:
   push:
     branches: [dot/android-ci-api34-test]
     paths: ['.github/workflows/android-ci-api34-test.yml']
-permissions:
-  contents: read
+permissions: {}
 jobs:
-  ui-api29:
-    name: UI tests (API 29)
+  restore:
+    name: Enable Android CI and run the full suite
+    if: github.repository == 'JAYSAYlil/JaySayCourseTable' && github.ref == 'refs/heads/dot/android-ci-api34-test'
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Check emulator host before starting AVD
+      - name: Verify main and restore the original workflow
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_MAIN: 'b6883c921d3d30770ed45af5d38c9a50ccad3b39'
         run: |
-          if [[ ! -c /dev/kvm ]]; then
-            echo '::error::/dev/kvm is missing. Use a Linux runner with KVM instead of software fallback.'
+          set -euo pipefail
+          repo='JAYSAYlil/JaySayCourseTable'
+          workflow="repos/$repo/actions/workflows/android-ci.yml"
+          main_sha="$(gh api "repos/$repo/git/ref/heads/main" --jq '.object.sha')"
+          if [[ "$main_sha" != "$EXPECTED_MAIN" ]]; then
+            echo '::error::Main changed before enabling CI. No changes were made by this job.'
             exit 1
           fi
-          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
-            sudo chgrp "$(id -gn)" /dev/kvm
-            sudo chmod g+rw /dev/kvm
-          fi
-          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
-            echo '::error::The runner cannot read and write /dev/kvm.'
-            exit 1
-          fi
-          # Check that KVM can create a VM before the action installs the Android SDK.
-          python3 - <<'PYKVM'
-          import fcntl
-          import os
-
-          KVM_GET_API_VERSION = 0xAE00
-          KVM_CREATE_VM = 0xAE01
-          try:
-              with open("/dev/kvm", "r+b", buffering=0) as kvm:
-                  if fcntl.ioctl(kvm, KVM_GET_API_VERSION, 0) != 12:
-                      raise OSError("unexpected KVM API version")
-                  os.close(fcntl.ioctl(kvm, KVM_CREATE_VM, 0))
-          except OSError as exc:
-              raise SystemExit(f"::error::KVM virtual machine could not be created: {exc}") from None
-          PYKVM
-          if [[ "$(dpkg-query -W -f='${db:Status-Status}' libpulse0 2>/dev/null)" != installed ]]; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends libpulse0
-          fi
-      - name: Run API 29 instrumentation tests
-        timeout-minutes: 48
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 29
-          arch: x86_64
-          profile: pixel_2
-          disable-animations: true
-          emulator-boot-timeout: 900
-          disable-linux-hw-accel: false
-          script: ./gradlew --console=plain --info --stacktrace :app:connectedDebugAndroidTest
-      - name: Record runner diagnostics after a failure
-        if: failure() || cancelled()
-        shell: bash
-        run: |
-          echo 'Test report files (if Gradle produced them):'
-          if [[ -d app/build/outputs/androidTest-results ]]; then
-            find app/build/outputs/androidTest-results -maxdepth 4 -name '*.xml' -print
-          fi
-          echo 'Runner disk and memory:'
-          df -h "$RUNNER_TEMP"
-          free -h
+          gh api --method PUT "$workflow/enable" --silent
+          state="$(gh api "$workflow" --jq '.state')"
+          echo "Original Android CI state: $state"
+          [[ "$state" == 'active' ]]
+          gh api --method POST "$workflow/dispatches" --input - <<'JSON'
+          {"ref":"main","inputs":{"full_legacy_matrix":true}}
+          JSON
