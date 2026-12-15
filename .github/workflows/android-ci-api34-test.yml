@@ -1,14 +1,17 @@
-name: Android CI API 34 patch verification
+name: Android CI API 26 and 29 patch verification
 on:
   push:
     branches: [dot/android-ci-api34-test]
 permissions:
   contents: read
 jobs:
-  ui-api34:
-    name: UI tests (API 34)
+  ui-legacy:
+    name: UI tests (API ${{ matrix.api-level }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [26, 29]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -50,17 +53,13 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends libpulse0
           fi
-      - name: Run API 34 instrumentation tests
+      - name: Run legacy instrumentation tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: ${{ matrix.api-level }}
           arch: x86_64
           profile: pixel_2
           disable-animations: true
-          # 参数名与单位都必须是 action 认得的写法：emulator-boot-timeout 以秒计。
-          # 之前写成 boot-timeout: 600000，action 直接忽略（日志里是 "Unexpected input(s) 'boot-timeout'"），
-          # 启动超时退回默认值，计划任务里的 API 34 作业就停在 "Timeout waiting for emulator to boot."。
           emulator-boot-timeout: 900
-          emulator-options: -no-window -no-snapshot -no-audio -gpu swiftshader_indirect
           disable-linux-hw-accel: false
           script: ./gradlew --stacktrace :app:connectedDebugAndroidTest
