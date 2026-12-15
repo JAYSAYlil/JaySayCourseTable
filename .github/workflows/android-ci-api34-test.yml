@@ -1,40 +1,15 @@
-name: Android CI full matrix verification
+name: Android CI API 29 diagnostic verification
 on:
   push:
     branches: [dot/android-ci-api34-test]
+    paths: ['.github/workflows/android-ci-api34-test.yml']
 permissions:
   contents: read
 jobs:
-  quality:
-    name: JVM tests, Lint, Debug and Release build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Docs version sync check
-        # 发版时文档必须与 build.gradle.kts 同步（README/维护文档/开发状态/CHANGELOG），
-        # 缺一不可，防止公开仓库的版本信息与实际安装包脱节。
-        run: |
-          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
-          CODE=$(grep -oP 'versionCode = \K[0-9]+' app/build.gradle.kts)
-          echo "checking docs for $VERSION (versionCode $CODE)"
-          grep -q "当前版本：\`$VERSION\`（versionCode $CODE）" README.md             || { echo "README.md 当前版本行与 build.gradle.kts 不一致"; exit 1; }
-          grep -q "当前版本：$VERSION，versionCode $CODE" docs/MAINTENANCE.md             || { echo "docs/MAINTENANCE.md 版本不一致"; exit 1; }
-          grep -q "当前版本：$VERSION / versionCode $CODE" docs/DEVELOPMENT_STATUS.md             || { echo "docs/DEVELOPMENT_STATUS.md 版本不一致"; exit 1; }
-          head -60 CHANGELOG.md | grep -q "## v$VERSION"             || { echo "CHANGELOG.md 顶部缺少 $VERSION 条目"; exit 1; }
-      - name: Run quality checks
-        # assembleRelease 守护 POI 反射 keep 规则与 R8 配置不被后续改动破坏
-        run: ./gradlew --stacktrace :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
-
-  ui-api34:
-    name: UI tests (API 34)
-    # API 34 仅在 PR / 手动 / 每周计划时运行，push 不触发模拟器测试。
+  ui-api29:
+    name: UI tests (API 29)
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -76,76 +51,25 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends libpulse0
           fi
-      - name: Run API 34 instrumentation tests
+      - name: Run API 29 instrumentation tests
+        timeout-minutes: 48
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: 29
           arch: x86_64
           profile: pixel_2
           disable-animations: true
-          # 参数名与单位都必须是 action 认得的写法：emulator-boot-timeout 以秒计。
-          # 之前写成 boot-timeout: 600000，action 直接忽略（日志里是 "Unexpected input(s) 'boot-timeout'"），
-          # 启动超时退回默认值，计划任务里的 API 34 作业就停在 "Timeout waiting for emulator to boot."。
           emulator-boot-timeout: 900
-          emulator-options: -no-window -no-snapshot -no-audio -gpu swiftshader_indirect
           disable-linux-hw-accel: false
-          script: ./gradlew --stacktrace :app:connectedDebugAndroidTest
-
-  ui-legacy:
-    name: UI tests (API ${{ matrix.api-level }})
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        api-level: [26, 29]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Check emulator host before starting AVD
+          script: ./gradlew --console=plain --info --stacktrace :app:connectedDebugAndroidTest
+      - name: Record runner diagnostics after a failure
+        if: failure() || cancelled()
         shell: bash
         run: |
-          if [[ ! -c /dev/kvm ]]; then
-            echo '::error::/dev/kvm is missing. Use a Linux runner with KVM instead of software fallback.'
-            exit 1
+          echo 'Test report files (if Gradle produced them):'
+          if [[ -d app/build/outputs/androidTest-results ]]; then
+            find app/build/outputs/androidTest-results -maxdepth 4 -name '*.xml' -print
           fi
-          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
-            sudo chgrp "$(id -gn)" /dev/kvm
-            sudo chmod g+rw /dev/kvm
-          fi
-          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
-            echo '::error::The runner cannot read and write /dev/kvm.'
-            exit 1
-          fi
-          # Check that KVM can create a VM before the action installs the Android SDK.
-          python3 - <<'PYKVM'
-          import fcntl
-          import os
-
-          KVM_GET_API_VERSION = 0xAE00
-          KVM_CREATE_VM = 0xAE01
-          try:
-              with open("/dev/kvm", "r+b", buffering=0) as kvm:
-                  if fcntl.ioctl(kvm, KVM_GET_API_VERSION, 0) != 12:
-                      raise OSError("unexpected KVM API version")
-                  os.close(fcntl.ioctl(kvm, KVM_CREATE_VM, 0))
-          except OSError as exc:
-              raise SystemExit(f"::error::KVM virtual machine could not be created: {exc}") from None
-          PYKVM
-          if [[ "$(dpkg-query -W -f='${db:Status-Status}' libpulse0 2>/dev/null)" != installed ]]; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends libpulse0
-          fi
-      - name: Run legacy instrumentation tests
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: ${{ matrix.api-level }}
-          arch: x86_64
-          profile: pixel_2
-          disable-animations: true
-          emulator-boot-timeout: 900
-          disable-linux-hw-accel: false
-          script: ./gradlew --stacktrace :app:connectedDebugAndroidTest
+          echo 'Runner disk and memory:'
+          df -h "$RUNNER_TEMP"
+          free -h
