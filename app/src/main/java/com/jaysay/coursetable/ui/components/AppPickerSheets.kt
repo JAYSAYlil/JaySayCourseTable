@@ -7,6 +7,8 @@ import com.jaysay.coursetable.ui.components.AppTextButton as TextButton
 import com.jaysay.coursetable.ui.components.AppIconButton as IconButton
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -16,6 +18,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -30,9 +33,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
@@ -47,9 +51,10 @@ import com.jaysay.coursetable.ui.theme.AppShapes
 import com.jaysay.coursetable.ui.theme.AppSizes
 import com.jaysay.coursetable.ui.theme.AppSpacing
 import com.jaysay.coursetable.ui.theme.Motion
+import com.jaysay.coursetable.ui.theme.pressScale
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.launch
+import kotlin.math.abs
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -114,12 +119,12 @@ fun AppDatePickerSheet(
         AnimatedContent(
             targetState = visibleMonth,
             transitionSpec = {
-                (slideInHorizontally(Motion.eased(Motion.DURATION_BASE)) {
+                (slideInHorizontally(Motion.interactive()) {
                     transitionDirection * it / 4
                 } + fadeIn(Motion.eased(Motion.DURATION_SHORT))) togetherWith
-                    (slideOutHorizontally(Motion.eased(Motion.DURATION_BASE)) {
+                    (slideOutHorizontally(Motion.interactive()) {
                         -transitionDirection * it / 4
-                    } + fadeOut(Motion.eased(Motion.DURATION_SHORT)))
+                    } + fadeOut(Motion.exitEased(110)))
             },
             label = "calendarMonth"
         ) { month ->
@@ -135,9 +140,12 @@ fun AppDatePickerSheet(
                 }
             }
         )
-        PickerActions(confirmLabel, cancelLabel, requestDismiss) {
-            onConfirm(selectedDate)
-            requestDismiss()
+        PickerActions(confirmLabel, cancelLabel, onDismiss = { requestDismiss(onDismiss) }) {
+            val picked = selectedDate
+            requestDismiss {
+                onConfirm(picked)
+                onDismiss()
+            }
         }
     }
 }
@@ -167,21 +175,27 @@ private fun YearQuickStrip(
     ) {
         items(years, key = { it }) { year ->
             val selected = year == visibleYear
+            val source = remember { MutableInteractionSource() }
+            val scheme = MaterialTheme.colorScheme
+            val fill by animateColorAsState(scheme.primary.copy(alpha = if (selected) 1f else 0f),
+                Motion.eased(150), label = "yearFill")
+            val foreground by animateColorAsState(if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+                Motion.eased(150), label = "yearText")
             Surface(
                 onClick = { onSelectYear(year) },
-                shape = AppShapes.input,
-                color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                contentColor = if (selected) MaterialTheme.colorScheme.onPrimary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
+                interactionSource = source,
+                shape = AppShapes.small,
+                color = fill,
+                contentColor = foreground,
                 border = if (selected) null
                 else BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-                modifier = Modifier.testTag("date-picker-year-$year")
+                modifier = Modifier.testTag("date-picker-year-$year").heightIn(min = 40.dp).pressScale(source, 0.94f)
             ) {
                 Text(
                     text = year.toString(),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                 )
             }
         }
@@ -207,20 +221,33 @@ private fun CalendarMonthGrid(
             Row(Modifier.fillMaxWidth()) {
                 week.forEach { day ->
                     Box(
-                        modifier = Modifier.weight(1f).aspectRatio(1f),
+                        modifier = Modifier.weight(1f).heightIn(min = 44.dp).aspectRatio(1f),
                         contentAlignment = Alignment.Center
                     ) {
                         if (day != null) {
                             val date = month.atDay(day)
                             val selected = date == selectedDate
+                            val source = remember { MutableInteractionSource() }
+                            val scheme = MaterialTheme.colorScheme
+                            val fill by animateColorAsState(scheme.primary.copy(alpha = if (selected) 1f else 0f),
+                                Motion.eased(150), label = "dayFill")
+                            val foreground by animateColorAsState(if (selected) scheme.onPrimary else scheme.onSurface,
+                                Motion.eased(150), label = "dayText")
+                            val selectionScale by animateFloatAsState(if (selected) 1f else 0.84f,
+                                Motion.snappy(), label = "dayScale")
                             Surface(
                                 onClick = { onSelect(date) },
+                                interactionSource = source,
                                 shape = CircleShape,
-                                color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(40.dp).testTag("date-picker-day-$date")
+                                color = Color.Transparent,
+                                contentColor = foreground,
+                                modifier = Modifier.size(44.dp).testTag("date-picker-day-$date").pressScale(source, 0.90f)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
+                                    Spacer(Modifier.matchParentSize().graphicsLayer {
+                                        scaleX = selectionScale
+                                        scaleY = selectionScale
+                                    }.background(fill, CircleShape))
                                     Text(day.toString(), style = MaterialTheme.typography.bodyMedium)
                                 }
                             }
@@ -269,9 +296,13 @@ fun AppTimePickerSheet(
                 modifier = Modifier.weight(1f).testTag("time-picker-minute-wheel")
             )
         }
-        PickerActions(confirmLabel, cancelLabel, requestDismiss) {
-            onConfirm(hour, minute)
-            requestDismiss()
+        PickerActions(confirmLabel, cancelLabel, onDismiss = { requestDismiss(onDismiss) }) {
+            val pickedHour = hour
+            val pickedMinute = minute
+            requestDismiss {
+                onConfirm(pickedHour, pickedMinute)
+                onDismiss()
+            }
         }
     }
 }
@@ -290,6 +321,7 @@ private fun NumberWheel(
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
     val flingBehavior = rememberSnapFlingBehavior(lazyListState = listState)
     val selectedValue = values.getOrNull(listState.firstVisibleItemIndex) ?: initialValue
+    val itemHeightPx = with(LocalDensity.current) { AppSizes.compactControl.roundToPx().toFloat() }
 
     LaunchedEffect(listState, values) {
         snapshotFlow { listState.isScrollInProgress }
@@ -324,18 +356,30 @@ private fun NumberWheel(
                 }
         ) {
             itemsIndexed(values, key = { _, value -> value }) { index, value ->
-                val distance = kotlin.math.abs(index - listState.firstVisibleItemIndex)
+                val distance by remember(listState, index, itemHeightPx) {
+                    derivedStateOf {
+                        abs(index - listState.firstVisibleItemIndex - listState.firstVisibleItemScrollOffset / itemHeightPx)
+                    }
+                }
+                val centered by remember(listState, index, itemHeightPx) { derivedStateOf { distance < 0.5f } }
+                val foreground by animateColorAsState(if (centered) MaterialTheme.colorScheme.primary else
+                    MaterialTheme.colorScheme.onSurfaceVariant, Motion.eased(120), label = "wheelText")
                 Text(
                     text = "%02d  %s".format(value, suffix),
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = if (distance == 0) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (distance == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium,
+                    color = foreground,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(AppSizes.compactControl)
+                        .graphicsLayer {
+                            val fraction = (distance / 2f).coerceIn(0f, 1f)
+                            alpha = 1f - 0.62f * fraction
+                            scaleX = 1.04f - 0.14f * fraction
+                            scaleY = scaleX
+                        }
                         .padding(top = 11.dp)
-                        .alpha(if (distance <= 1) 1f else 0.38f)
                 )
             }
         }
@@ -346,27 +390,18 @@ private fun NumberWheel(
 private fun AppPickerSheet(
     tag: String,
     onDismiss: () -> Unit,
-    content: @Composable ColumnScope.(requestDismiss: () -> Unit) -> Unit
+    content: @Composable ColumnScope.(requestDismiss: (() -> Unit) -> Unit) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val scope = rememberCoroutineScope()
-    var dismissRequested by remember { mutableStateOf(false) }
-    fun requestDismiss() {
-        if (dismissRequested) return
-        dismissRequested = true
-        scope.launch {
-            sheetState.hide()
-            onDismiss()
-        }
-    }
+    val requestDismiss = rememberSheetDismiss(sheetState)
     ModalBottomSheet(
-        onDismissRequest = ::requestDismiss,
+        onDismissRequest = { requestDismiss(onDismiss) },
         sheetState = sheetState,
         shape = AppShapes.sheet,
         containerColor = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
         tonalElevation = 0.dp,
-        scrimColor = Color.Black.copy(alpha = 0.28f),
+        scrimColor = Color.Black.copy(alpha = 0.25f),
         modifier = Modifier.testTag(tag)
     ) {
         Column(
@@ -375,7 +410,7 @@ private fun AppPickerSheet(
                 .navigationBarsPadding()
                 .padding(horizontal = AppSpacing.screenH)
                 .padding(bottom = AppSpacing.xl),
-            content = { content(::requestDismiss) }
+            content = { content(requestDismiss) }
         )
     }
 }
@@ -404,6 +439,6 @@ private fun PickerActions(
         verticalAlignment = Alignment.CenterVertically
     ) {
         TextButton(onClick = onDismiss) { Text(cancelLabel) }
-        Button(onClick = onConfirm, shape = AppShapes.input) { Text(confirmLabel) }
+        Button(onClick = onConfirm, shape = AppShapes.small) { Text(confirmLabel) }
     }
 }

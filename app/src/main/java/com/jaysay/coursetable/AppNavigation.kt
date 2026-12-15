@@ -13,6 +13,30 @@ internal enum class Screen {
     AI_CONVERT
 }
 
+internal enum class NavTransitionDirection {
+    PUSH,
+    POP,
+    HERO_ENTER,
+    HERO_EXIT
+}
+
+internal fun Screen.navDepth(): Int = when (this) {
+    Screen.MAIN -> 0
+    Screen.SETTINGS, Screen.TABLE_MANAGE, Screen.AGENDA, Screen.IMPORT_CONFIRM -> 1
+    Screen.HISTORY, Screen.CALENDAR, Screen.AI_CONVERT -> 2
+    Screen.COURSE_DETAIL -> 3
+}
+
+internal fun resolveNavTransition(from: Screen, to: Screen): NavTransitionDirection = when {
+    to == Screen.COURSE_DETAIL -> NavTransitionDirection.HERO_ENTER
+    from == Screen.COURSE_DETAIL -> NavTransitionDirection.HERO_EXIT
+    from == Screen.AI_CONVERT && to == Screen.IMPORT_CONFIRM -> NavTransitionDirection.PUSH
+    from == Screen.IMPORT_CONFIRM && to == Screen.AI_CONVERT -> NavTransitionDirection.POP
+    to.navDepth() > from.navDepth() -> NavTransitionDirection.PUSH
+    to.navDepth() < from.navDepth() -> NavTransitionDirection.POP
+    else -> NavTransitionDirection.PUSH
+}
+
 internal fun Screen.backDestination(
     detailOrigin: Screen = Screen.MAIN,
     calendarOrigin: Screen = Screen.SETTINGS

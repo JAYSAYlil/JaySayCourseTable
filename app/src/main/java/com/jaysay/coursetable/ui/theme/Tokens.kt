@@ -2,7 +2,7 @@
 package com.jaysay.coursetable.ui.theme
 
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -11,7 +11,6 @@ import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -46,54 +45,51 @@ object AppSizes {
     val control = 48.dp
 }
 
-/**
- * 动效令牌（Apple "Designing Fluid Interfaces" 准则的 Compose 落地）：
- * - 交互与页面级弹簧一律**临界阻尼**（dampingRatio = 1，无过冲），快速跟随、可随时中断；
- * - [momentum] 用于需要轻微惯性的落点强调（damping ≈ 0.85）；
- * - 缓动补间只用于淡入淡出与颜色过渡；动画永远从当前值出发（Compose 弹簧天然支持中断续接）。
- */
+/** 弹簧仅用于几何变化；透明度与颜色使用 eased / exitEased。 */
 object Motion {
-    val emphasized = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
-    val standard = CubicBezierEasing(0.77f, 0f, 0.175f, 1f)
-    val exit = emphasized
+    val enterEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+    val exitEasing = CubicBezierEasing(0.4f, 0f, 1f, 1f)
+    val emphasized = enterEasing
+    val standard = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
+    val exit = exitEasing
 
-    const val DURATION_SHORT = 150
-    const val DURATION_BASE = 250
+    const val DURATION_SHORT = 140
+    const val DURATION_BASE = 220
     const val DURATION_LONG = 280
 
-    /** 交互弹簧：临界阻尼、快速跟随（约 0.25s 收敛）。 */
-    fun <T> interactive(): SpringSpec<T> =
+    fun <T> snappy(): SpringSpec<T> = spring(dampingRatio = 0.68f, stiffness = 620f)
+    fun <T> interactive(): SpringSpec<T> = spring(dampingRatio = 0.78f, stiffness = 460f)
+    fun <T> interactiveCriticallyDamped(): SpringSpec<T> =
         spring(dampingRatio = 1f, stiffness = 500f)
+    fun <T> page(): SpringSpec<T> = spring(dampingRatio = 0.86f, stiffness = 340f)
+    fun <T> momentum(): SpringSpec<T> = spring(dampingRatio = 0.74f, stiffness = 380f)
 
-    /** 页面级弹簧：临界阻尼、更从容（约 0.35s 收敛）。 */
-    fun <T> page(): SpringSpec<T> =
-        spring(dampingRatio = 1f, stiffness = 300f)
-
-    /** 动量弹簧：轻微惯性落点，用于日历条展开等强调场景。 */
-    fun <T> momentum(): SpringSpec<T> =
-        spring(dampingRatio = 0.85f, stiffness = 400f)
-
-    /** 缓动补间：淡入淡出与颜色过渡专用。 */
-    fun <T> eased(duration: Int = DURATION_BASE): androidx.compose.animation.core.FiniteAnimationSpec<T> =
-        tween(duration, easing = emphasized)
+    fun <T> eased(duration: Int = DURATION_BASE): FiniteAnimationSpec<T> =
+        tween(duration, easing = enterEasing)
+    fun <T> exitEased(duration: Int = DURATION_SHORT): FiniteAnimationSpec<T> =
+        tween(duration, easing = exitEasing)
 }
 
 /** 按压反馈：按下瞬间缩小（不等抬手），抬起弹回；符合"反馈发生在按下时"准则。 */
 @Composable
 fun Modifier.pressScale(
     interactionSource: InteractionSource,
-    pressedScale: Float = 0.97f
+    pressedScale: Float = 0.96f,
+    pressedAlpha: Float = 0.93f
 ): Modifier {
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) pressedScale else 1f,
-        // Press feedback should feel immediate and settle without a distracting bounce.
-        animationSpec = tween(if (pressed) 100 else 160, easing = Motion.emphasized),
+        animationSpec = if (pressed) Motion.eased(85) else Motion.snappy(),
         label = "pressScale"
+    )
+    val opacity by animateFloatAsState(
+        if (pressed) pressedAlpha else 1f, Motion.eased(if (pressed) 75 else 150), label = "pressAlpha"
     )
     // 缩放经 graphicsLayer 读取：缩放变化只触发重绘（层属性更新），不触发重组。
     return this.graphicsLayer {
         scaleX = scale
         scaleY = scale
+        alpha = opacity
     }
 }

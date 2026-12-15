@@ -12,14 +12,16 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import com.jaysay.coursetable.ui.components.AppPanel
+import com.jaysay.coursetable.ui.components.ExpandableContent
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,7 +30,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.annotation.StringRes
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -49,7 +50,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.jaysay.coursetable.R
 import com.jaysay.coursetable.data.model.CourseImportAnalyzer
 import com.jaysay.coursetable.data.preferences.*
@@ -153,14 +153,14 @@ fun SettingsScreen(
         ) {
             readOnlyMessage?.let { message ->
                 Surface(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.screenH),
+                    shape = AppShapes.input,
                     color = MaterialTheme.colorScheme.errorContainer,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(stringResource(R.string.settings_readonly_title), fontWeight = FontWeight.Bold)
-                        Text(stringResource(R.string.settings_readonly_message, message), fontSize = 12.sp)
+                    Column(modifier = Modifier.padding(AppSpacing.cardInner)) {
+                        Text(stringResource(R.string.settings_readonly_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.settings_readonly_message, message), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -174,7 +174,7 @@ fun SettingsScreen(
                 placeholder = {
                     Text(
                         stringResource(R.string.settings_search_placeholder),
-                        fontSize = 14.sp,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 },
@@ -187,7 +187,11 @@ fun SettingsScreen(
                     )
                 },
                 trailingIcon = {
-                    if (searchText.isNotEmpty()) {
+                    AnimatedVisibility(
+                        visible = searchText.isNotEmpty(),
+                        enter = scaleIn(Motion.snappy(), 0.7f) + fadeIn(Motion.eased(120)),
+                        exit = scaleOut(Motion.exitEased(90), 0.7f) + fadeOut(Motion.exitEased(90))
+                    ) {
                         IconButton(onClick = { searchText = "" }, modifier = Modifier.testTag("settings-search-clear")) {
                             Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.settings_search_clear))
                         }
@@ -201,7 +205,7 @@ fun SettingsScreen(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = AppSpacing.screenH)
                     .testTag("settings-search-field")
             )
 
@@ -229,12 +233,12 @@ fun SettingsScreen(
                                 .clickable(interactionSource = interaction, indication = null) {
                                     save(preferences.copy(themeMode = mode))
                                 }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                .padding(horizontal = AppSpacing.cardInner, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
                             Spacer(modifier = Modifier.width(12.dp))
-                            Text(label, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                            Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                             RadioButton(
                                 selected = preferences.themeMode == mode,
                                 onClick = { save(preferences.copy(themeMode = mode)) },
@@ -256,48 +260,61 @@ fun SettingsScreen(
                         stringResource(R.string.theme_accent_graphite)
                     )
                 ) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = AppSpacing.cardInner, vertical = 14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(R.string.settings_theme_accent), fontSize = 15.sp, modifier = Modifier.weight(1f))
+                            Text(stringResource(R.string.settings_theme_accent), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ThemeAccent.entries.forEach { accent ->
-                                val swatch = accentPalette(accent).lightPrimary
-                                val selected = preferences.themeAccent == accent
-                                val label = stringResource(accentLabelRes(accent))
-                                val interaction = remember { MutableInteractionSource() }
-                                Box(
-                                    modifier = Modifier.weight(1f).height(44.dp)
-                                        .pressScale(interaction)
-                                        .clickable(interactionSource = interaction, indication = null) {
-                                            save(preferences.copy(themeAccent = accent))
-                                        }
-                                        .testTag("theme-accent-" + accent.name)
-                                        .semantics { contentDescription = label },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Box(
-                                        modifier = Modifier.size(28.dp)
-                                            .background(swatch, CircleShape)
-                                            .border(
-                                                width = if (selected) 2.5.dp else 1.dp,
-                                                color = if (selected) {
-                                                    MaterialTheme.colorScheme.onSurface
-                                                } else {
-                                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                                                },
-                                                shape = CircleShape
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (selected) {
-                                            Icon(
-                                                Icons.Rounded.Check,
-                                                contentDescription = null,
-                                                tint = if (swatch.luminance() > 0.5f) Color(0xFF171A19) else Color.White,
-                                                modifier = Modifier.size(16.dp)
-                                            )
+                        Spacer(Modifier.height(AppSpacing.sm))
+                        Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
+                            ThemeAccent.entries.chunked(4).forEach { accents ->
+                                Row(Modifier.fillMaxWidth()) {
+                                    accents.forEach { accent ->
+                                        val swatch = accentPalette(accent).lightPrimary
+                                        val selected = preferences.themeAccent == accent
+                                        val label = stringResource(accentLabelRes(accent))
+                                        val interaction = remember { MutableInteractionSource() }
+                                        val ring by animateColorAsState(
+                                            if (selected) MaterialTheme.colorScheme.onSurface
+                                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                            Motion.eased(150), label = "accentRing"
+                                        )
+                                        val checkScale by animateFloatAsState(
+                                            if (selected) 1f else 0f, Motion.snappy(), label = "accentCheckScale"
+                                        )
+                                        val checkAlpha by animateFloatAsState(
+                                            if (selected) 1f else 0f, Motion.eased(150), label = "accentCheckAlpha"
+                                        )
+                                        Box(
+                                            modifier = Modifier.weight(1f).height(AppSizes.control)
+                                                .pressScale(interaction, 0.90f)
+                                                .clickable(interactionSource = interaction, indication = null) {
+                                                    save(preferences.copy(themeAccent = accent))
+                                                }
+                                                .testTag("theme-accent-" + accent.name)
+                                                .semantics { contentDescription = label },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.size(36.dp)
+                                                    .background(swatch, CircleShape)
+                                                    .border(
+                                                        width = if (selected) 2.5.dp else 1.dp,
+                                                        color = ring,
+                                                        shape = CircleShape
+                                                    ),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = if (swatch.luminance() > 0.5f) Color(0xFF171A19) else Color.White,
+                                                    modifier = Modifier.size(20.dp).graphicsLayer {
+                                                        scaleX = checkScale.coerceAtLeast(0f)
+                                                        scaleY = scaleX
+                                                        alpha = checkAlpha
+                                                    }
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -321,10 +338,10 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(156.dp)
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .padding(horizontal = AppSpacing.cardInner, vertical = 12.dp)
+                            .clip(AppShapes.input)
                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, AppShapes.input)
                             .testTag("custom-background-preview")
                     ) {
                         if (customBackground != null) {
@@ -342,7 +359,7 @@ fun SettingsScreen(
                         }
                         Column(
                             modifier = Modifier.align(Alignment.BottomStart)
-                                .clip(RoundedCornerShape(9.dp))
+                                .clip(AppShapes.small)
                                 .background(
                                     if (customBackground != null) Color.Black.copy(alpha = 0.52f)
                                     else Color.Transparent
@@ -357,7 +374,7 @@ fun SettingsScreen(
                         }
                     }
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(start = AppSpacing.cardInner, end = AppSpacing.cardInner, bottom = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Button(
@@ -431,11 +448,11 @@ fun SettingsScreen(
                     var showReminderConfirm by remember { mutableStateOf(false) }
                     var showAutostartGuide by remember { mutableStateOf(false) }
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.cardInner, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(stringResource(R.string.settings_reminder_enable), fontSize = 15.sp)
+                            Text(stringResource(R.string.settings_reminder_enable), style = MaterialTheme.typography.bodyLarge)
                         }
                         Switch(
                             checked = preferences.reminderEnabled,
@@ -487,44 +504,49 @@ fun SettingsScreen(
                             }
                         )
                     }
-                    if (preferences.reminderEnabled) {
-                        reminderBlockers.forEach { blocker ->
-                            val (label, fixLabel, onFix) = when (blocker) {
-                                ReminderBlocker.NOTIFICATION_PERMISSION -> Triple(
-                                    stringResource(R.string.settings_reminder_notif_permission),
-                                    stringResource(R.string.settings_reminder_notif_fix),
-                                    onRequestNotificationPermission
-                                )
-                                ReminderBlocker.EXACT_ALARM -> Triple(
-                                    stringResource(R.string.settings_reminder_exact_alarm),
-                                    stringResource(R.string.settings_reminder_exact_fix),
-                                    onOpenExactAlarmSettings
-                                )
-                                ReminderBlocker.CHANNEL_DISABLED -> Triple(
-                                    stringResource(R.string.settings_reminder_channel_off),
-                                    stringResource(R.string.settings_reminder_channel_fix),
-                                    onOpenChannelSettings
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    Icons.Rounded.WarningAmber,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    label,
-                                    modifier = Modifier.weight(1f),
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                                TextButton(onClick = onFix, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                                    Text(fixLabel, fontSize = 12.sp)
+                    val warnings = reminderBlockers.takeIf { preferences.reminderEnabled && it.isNotEmpty() }
+                    val lastWarnings = remember { mutableStateOf(emptyList<ReminderBlocker>()) }
+                    warnings?.let { current -> SideEffect { lastWarnings.value = current } }
+                    ExpandableContent(visible = warnings != null) {
+                        Column {
+                            (warnings ?: lastWarnings.value).forEach { blocker ->
+                                val (label, fixLabel, onFix) = when (blocker) {
+                                    ReminderBlocker.NOTIFICATION_PERMISSION -> Triple(
+                                        stringResource(R.string.settings_reminder_notif_permission),
+                                        stringResource(R.string.settings_reminder_notif_fix),
+                                        onRequestNotificationPermission
+                                    )
+                                    ReminderBlocker.EXACT_ALARM -> Triple(
+                                        stringResource(R.string.settings_reminder_exact_alarm),
+                                        stringResource(R.string.settings_reminder_exact_fix),
+                                        onOpenExactAlarmSettings
+                                    )
+                                    ReminderBlocker.CHANNEL_DISABLED -> Triple(
+                                        stringResource(R.string.settings_reminder_channel_off),
+                                        stringResource(R.string.settings_reminder_channel_fix),
+                                        onOpenChannelSettings
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.cardInner, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.WarningAmber,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        label,
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                    TextButton(onClick = onFix, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                                        Text(fixLabel, style = MaterialTheme.typography.labelLarge)
+                                    }
                                 }
                             }
                         }
@@ -536,47 +558,50 @@ fun SettingsScreen(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         SettingsGroupHeader(stringResource(R.string.settings_reminder_advance))
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(start = AppSpacing.cardInner, end = AppSpacing.cardInner, top = 4.dp, bottom = 12.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                        listOf(5, 10, 15, 30).forEach { minutes ->
-                            val selected = preferences.reminderMinutes == minutes
-                            val chipInteraction = remember { MutableInteractionSource() }
-                            val chipColor by animateColorAsState(
-                                targetValue = if (selected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.surfaceVariant,
-                                animationSpec = Motion.eased(),
-                                label = "reminderChipColor"
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(40.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(chipColor)
-                                    .pressScale(chipInteraction)
-                                    .clickable(
-                                        interactionSource = chipInteraction,
-                                        indication = null,
-                                        enabled = readOnlyMessage == null
-                                    ) {
-                                        save(preferences.copy(reminderMinutes = minutes))
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    stringResource(R.string.settings_reminder_minutes, minutes),
-                                    modifier = Modifier.fillMaxWidth(),
-                                    fontSize = 12.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (selected) MaterialTheme.colorScheme.onPrimary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            listOf(5, 10, 15, 30).forEach { minutes ->
+                                val selected = preferences.reminderMinutes == minutes
+                                val chipInteraction = remember { MutableInteractionSource() }
+                                val chipColor by animateColorAsState(
+                                    targetValue = if (selected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.surfaceVariant,
+                                    animationSpec = Motion.eased(150),
+                                    label = "reminderChipColor"
                                 )
+                                val chipText by animateColorAsState(
+                                    if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    Motion.eased(150), label = "reminderChipText"
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(AppSizes.compactControl)
+                                        .pressScale(chipInteraction, 0.94f)
+                                        .clip(AppShapes.small)
+                                        .background(chipColor)
+                                        .clickable(
+                                            interactionSource = chipInteraction,
+                                            indication = null,
+                                            enabled = readOnlyMessage == null
+                                        ) {
+                                            save(preferences.copy(reminderMinutes = minutes))
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        stringResource(R.string.settings_reminder_minutes, minutes),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                        color = chipText,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    )
+                                }
                             }
-                        }
                         }
                     }
                 },
@@ -601,27 +626,26 @@ fun SettingsScreen(
                                 .firstOrNull { (_, time) -> time.isAfter(now) }
                         }
                     }
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        Text(stringResource(R.string.settings_next_reminder), fontSize = 15.sp)
+                    Column(Modifier.fillMaxWidth().padding(horizontal = AppSpacing.cardInner, vertical = 14.dp)) {
+                        Text(stringResource(R.string.settings_next_reminder), style = MaterialTheme.typography.bodyLarge)
                         Text(
                             nextReminder?.let { (instance, time) ->
                                 "${instance.course.courseName} · ${time.format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))}"
                             } ?: if (preferences.reminderEnabled) stringResource(R.string.settings_no_upcoming_reminder) else stringResource(R.string.settings_reminder_disabled),
-                            fontSize = 12.sp,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         if (visiblePauseStatus != null) {
                             Text(
                                 visiblePauseStatus.orEmpty(),
-                                fontSize = 12.sp,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error
                             )
                             TextButton(
                                 onClick = {
                                     onClearReminderPause()
                                     visiblePauseStatus = null
-                                },
-                                contentPadding = PaddingValues(0.dp)
+                                }
                             ) {
                                 Text(stringResource(R.string.settings_resume_reminder))
                             }
@@ -637,7 +661,7 @@ fun SettingsScreen(
                     if (preferences.reminderEnabled || widgetPresent) {
                         // 提醒开启或桌面有小组件时显示“自启动”入口，作为用户点“稍后”后重新打开系统自启动设置的通道。
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.cardInner, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -650,11 +674,11 @@ fun SettingsScreen(
                             Text(
                                 stringResource(R.string.settings_reminder_autostart_hint),
                                 modifier = Modifier.weight(1f),
-                                fontSize = 12.sp,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             TextButton(onClick = onOpenAutostartSettings, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                                Text(stringResource(R.string.settings_reminder_autostart_fix), fontSize = 12.sp)
+                                Text(stringResource(R.string.settings_reminder_autostart_fix), style = MaterialTheme.typography.labelLarge)
                             }
                         }
                     }
@@ -676,14 +700,14 @@ fun SettingsScreen(
                                 indication = null,
                                 enabled = readOnlyMessage == null
                             ) { showDatePicker = true }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                            .padding(horizontal = AppSpacing.cardInner, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Rounded.CalendarMonth, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(stringResource(R.string.settings_semester_start_date), fontSize = 15.sp)
-                            Text(table.semesterStart, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
+                            Text(stringResource(R.string.settings_semester_start_date), style = MaterialTheme.typography.bodyLarge)
+                            Text(table.semesterStart, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
                         }
                         Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f), modifier = Modifier.size(20.dp))
                     }
@@ -708,19 +732,19 @@ fun SettingsScreen(
                 ) {
                     val totalWeeks = table.totalWeeks
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.cardInner, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Rounded.ViewWeek, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(12.dp))
-                        Text(stringResource(R.string.settings_total_weeks), fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        Text(stringResource(R.string.settings_total_weeks), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                         IconButton(
                             onClick = { if (totalWeeks > 1) saveTable(table.copy(totalWeeks = table.totalWeeks - 1)) },
                             enabled = readOnlyMessage == null && totalWeeks > 1
                         ) {
                             Icon(Icons.Rounded.Remove, stringResource(R.string.settings_decrease_weeks), modifier = Modifier.size(18.dp))
                         }
-                        Text("" + totalWeeks, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp))
+                        Text("" + totalWeeks, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp))
                         IconButton(
                             onClick = { if (totalWeeks < 30) saveTable(table.copy(totalWeeks = table.totalWeeks + 1)) },
                             enabled = readOnlyMessage == null && totalWeeks < 30
@@ -763,6 +787,9 @@ fun SettingsScreen(
                     // 保证结果与时间选择器可以直接触达；展开状态在配置变更间保留。
                     var periodsExpanded by rememberSaveable { mutableStateOf(false) }
                     val periodsVisible = periodsExpanded || isSearching
+                    val arrowRotation by animateFloatAsState(
+                        if (periodsVisible) 180f else 0f, Motion.snappy(), label = "periodArrow"
+                    )
                     val periodCount = table.periods.size
                     val firstPeriod = table.periods.firstOrNull()
                     val lastPeriod = table.periods.lastOrNull()
@@ -774,13 +801,13 @@ fun SettingsScreen(
                                 interactionSource = headerInteraction,
                                 indication = null
                             ) { periodsExpanded = !periodsExpanded }
-                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                            .padding(horizontal = AppSpacing.cardInner, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Rounded.Schedule, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(stringResource(R.string.settings_section_periods), fontSize = 15.sp)
+                            Text(stringResource(R.string.settings_section_periods), style = MaterialTheme.typography.bodyLarge)
                             if (!periodsVisible) {
                                 Text(
                                     stringResource(
@@ -789,28 +816,24 @@ fun SettingsScreen(
                                         firstPeriod?.start.orEmpty(),
                                         lastPeriod?.end.orEmpty()
                                     ),
-                                    fontSize = 12.sp,
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
                         Icon(
-                            if (periodsVisible) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            Icons.Rounded.ExpandMore,
                             stringResource(if (periodsVisible) R.string.settings_periods_hide else R.string.settings_periods_show),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = arrowRotation }
                         )
                     }
-                    AnimatedVisibility(
-                        visible = periodsVisible,
-                        enter = expandVertically(Motion.interactive()) + fadeIn(tween(Motion.DURATION_SHORT)),
-                        exit = shrinkVertically(Motion.interactive()) + fadeOut(tween(Motion.DURATION_SHORT))
-                    ) {
+                    ExpandableContent(visible = periodsVisible) {
                         Column {
                             Text(
                                 stringResource(R.string.settings_period_count, periodCount),
-                                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = AppSpacing.cardInner, vertical = 4.dp)
                             )
 
                             table.periods.forEachIndexed { idx, period ->
@@ -834,43 +857,47 @@ fun SettingsScreen(
                                 ) {
                                     Text(
                                         stringResource(R.string.settings_period_index, idx + 1),
-                                        fontSize = 13.sp, modifier = Modifier.width(44.dp), fontWeight = FontWeight.Medium
+                                        style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(44.dp), fontWeight = FontWeight.Medium
                                     )
 
                                     // 开始时间
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .pressScale(startInteraction, 0.95f)
+                                            .clip(AppShapes.small)
                                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
-                                            .pressScale(startInteraction, 0.97f)
+                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, AppShapes.small)
                                             .clickable(
                                                 interactionSource = startInteraction,
                                                 indication = null,
                                                 enabled = readOnlyMessage == null
                                             ) { showStartPicker = true }
-                                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                                            .heightIn(min = AppSizes.compactControl)
+                                            .padding(horizontal = AppSpacing.md, vertical = 10.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Text(period.start, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                        Text(period.start, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                     }
 
-                                    Text(" ～ ", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(" ～ ", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
                                     // 结束时间
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .pressScale(endInteraction, 0.95f)
+                                            .clip(AppShapes.small)
                                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
-                                            .pressScale(endInteraction, 0.97f)
+                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, AppShapes.small)
                                             .clickable(
                                                 interactionSource = endInteraction,
                                                 indication = null,
                                                 enabled = readOnlyMessage == null
                                             ) { showEndPicker = true }
-                                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                                            .heightIn(min = AppSizes.compactControl)
+                                            .padding(horizontal = AppSpacing.md, vertical = 10.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Text(period.end, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                        Text(period.end, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                     }
 
                                     if (periodCount > 1) {
@@ -921,7 +948,7 @@ fun SettingsScreen(
                             }
 
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.cardInner, vertical = 10.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 OutlinedButton(enabled = readOnlyMessage == null, onClick = {
@@ -946,7 +973,7 @@ fun SettingsScreen(
                                 }, modifier = Modifier.height(48.dp)) {
                                     Icon(Icons.Rounded.Add, null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text(stringResource(R.string.settings_add_period), fontSize = 13.sp)
+                                    Text(stringResource(R.string.settings_add_period), style = MaterialTheme.typography.labelLarge)
                                 }
 
                                 OutlinedButton(
@@ -956,7 +983,7 @@ fun SettingsScreen(
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
                                     Icon(Icons.Rounded.Restore, null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text(stringResource(R.string.settings_restore_default), fontSize = 13.sp)
+                                    Text(stringResource(R.string.settings_restore_default), style = MaterialTheme.typography.labelLarge)
                                 }
                             }
                         }
@@ -1148,12 +1175,12 @@ fun SettingsScreen(
                     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                         stats.forEach { (label, value) ->
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.cardInner, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(label, fontSize = 14.sp, modifier = Modifier.weight(1f),
+                                Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(value, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                             }
                         }
                     }
@@ -1205,12 +1232,11 @@ fun SettingsScreen(
                 }
             }
 
-            if (isSearching && renderedSections.isEmpty()) {
+            ExpandableContent(visible = isSearching && renderedSections.isEmpty()) {
                 SettingsSearchEmptyState(onClear = { searchText = "" })
-            } else {
-                renderedSections.forEach { (section, items) ->
-                    SettingsCardSection(section = section, visibleItems = items)
-                }
+            }
+            renderedSections.forEach { (section, items) ->
+                SettingsCardSection(section = section, visibleItems = items)
             }
         }
     }
@@ -1242,13 +1268,13 @@ private fun PreferenceSwitchRow(
         modifier = Modifier.fillMaxWidth()
             .pressScale(interaction)
             .clickable(interactionSource = interaction, indication = null) { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = AppSpacing.cardInner, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 15.sp)
+            Text(title, style = MaterialTheme.typography.bodyLarge)
             if (!subtitle.isNullOrBlank()) {
-                Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Switch(
@@ -1273,15 +1299,15 @@ internal fun SettingsActionRow(
         modifier = modifier.fillMaxWidth()
             .pressScale(interaction)
             .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .padding(horizontal = AppSpacing.cardInner, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         val contentAlpha = if (enabled) 1f else 0.38f
         Icon(icon, null, tint = MaterialTheme.colorScheme.primary.copy(alpha = contentAlpha), modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha))
-            Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha))
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha))
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha))
         }
         Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
     }
@@ -1294,7 +1320,7 @@ private fun SettingsGroupHeader(text: String) {
         text,
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)
+        modifier = Modifier.padding(start = AppSpacing.cardInner, end = AppSpacing.cardInner, top = 12.dp)
     )
 }
 
@@ -1315,25 +1341,15 @@ private fun SettingsCardSection(
                 bottom = AppSpacing.sm
             )
         )
-        Surface(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.screenH),
-            shape = AppShapes.panel,
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp
-        ) {
-            Column {
-                val columnScope = this
-                visibleItems.forEachIndexed { index, item ->
-                    if (index > 0) {
-                        HorizontalDivider(
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                        )
-                    }
-                    item.content(columnScope)
+        AppPanel(modifier = Modifier.padding(horizontal = AppSpacing.screenH)) {
+            visibleItems.forEachIndexed { index, item ->
+                if (index > 0) {
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    )
                 }
+                item.content(this)
             }
         }
     }
@@ -1352,11 +1368,11 @@ private fun SettingsSearchEmptyState(onClear: () -> Unit) {
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
         )
         Spacer(Modifier.height(12.dp))
-        Text(stringResource(R.string.settings_search_no_results), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Text(stringResource(R.string.settings_search_no_results), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
         Spacer(Modifier.height(4.dp))
         Text(
             stringResource(R.string.settings_search_no_results_hint),
-            fontSize = 12.sp,
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(8.dp))

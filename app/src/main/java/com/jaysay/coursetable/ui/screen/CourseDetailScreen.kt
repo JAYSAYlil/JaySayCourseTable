@@ -32,7 +32,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.graphicsLayer
 import com.jaysay.coursetable.R
 import com.jaysay.coursetable.data.model.Course
 import com.jaysay.coursetable.ui.components.AppPanel
@@ -78,7 +78,7 @@ fun CourseDetailScreen(
         returnJob = scope.launch {
             returnOffset.snapTo(dismissRaw)
             dismissDragging = false
-            returnOffset.animateTo(0f, Motion.interactive(), initialVelocity = velocity)
+            returnOffset.animateTo(0f, Motion.momentum(), initialVelocity = velocity)
         }
     }
 
@@ -105,6 +105,11 @@ fun CourseDetailScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
                 .offset { androidx.compose.ui.unit.IntOffset(0, dismissOffset.roundToInt()) }
+                .graphicsLayer {
+                    val progress = (dismissOffset / (dismissDistance * 2.5f)).coerceIn(0f, 1f)
+                    scaleX = 1f - 0.04f * progress
+                    scaleY = scaleX
+                }
                 .verticalScroll(rememberScrollState())
         ) {
             // Track the finger directly; animate only the return after release.
@@ -145,12 +150,12 @@ fun CourseDetailScreen(
                         )
                     }
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = AppSpacing.screenH, vertical = AppSpacing.lg),
                 shape = AppShapes.card,
                 color = courseColor.copy(alpha = if (dark) 0.22f else 0.15f),
                 border = BorderStroke(0.75.dp, courseCardBorderColor(courseColor, dark))
             ) {
-                Column(modifier = Modifier.padding(20.dp)) {
+                Column(modifier = Modifier.padding(AppSpacing.cardInner)) {
                     // Course name
                     Text(
                         text = course.courseName,
@@ -197,7 +202,7 @@ fun CourseDetailScreen(
 
             // Detail sections
             Column(
-                modifier = Modifier.padding(horizontal = 16.dp)
+                modifier = Modifier.padding(horizontal = AppSpacing.screenH)
             ) {
                 if (course.courseId.isNotBlank() || course.classNumber.isNotBlank() ||
                     course.department.isNotBlank() || course.courseCategory.isNotBlank()) {
@@ -208,7 +213,7 @@ fun CourseDetailScreen(
                         DetailRow(stringResource(R.string.detail_department), course.department)
                         DetailRow(stringResource(R.string.detail_course_category), course.courseCategory)
                     }
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(AppSpacing.lg))
                 }
 
                 SectionTitle(stringResource(R.string.detail_section_class))
@@ -226,7 +231,7 @@ fun CourseDetailScreen(
                 }
 
                 if (course.assessmentMethod.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(AppSpacing.lg))
                     SectionTitle(stringResource(R.string.detail_section_assessment))
                     DetailCard {
                         DetailRow(stringResource(R.string.detail_assessment_method), course.assessmentMethod)
@@ -234,14 +239,13 @@ fun CourseDetailScreen(
                 }
 
                 if (course.notes.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(AppSpacing.lg))
                     SectionTitle(stringResource(R.string.detail_notes))
                     DetailCard {
                         Text(
                             text = course.notes,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(4.dp)
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -267,7 +271,7 @@ private fun SectionTitle(title: String) {
 private fun DetailCard(content: @Composable ColumnScope.() -> Unit) {
     AppPanel {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(AppSpacing.cardInner),
             content = content
         )
     }
@@ -306,7 +310,7 @@ private fun DetailRow(label: String, value: String) {
 @Composable
 private fun InfoChip(icon: ImageVector, text: String) {
     Surface(
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+        shape = AppShapes.small,
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
         shadowElevation = 0.dp
     ) {
@@ -323,8 +327,7 @@ private fun InfoChip(icon: ImageVector, text: String) {
             Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = text,
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 11.sp,
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
         }

@@ -6,6 +6,19 @@ import org.junit.Test
 
 class NavigationPolicyTest {
     @Test
+    fun transitionDirectionFollowsNavigationPathsRatherThanDeclarationOrder() {
+        for (origin in listOf(Screen.MAIN, Screen.AGENDA)) {
+            assertEquals(NavTransitionDirection.HERO_ENTER, resolveNavTransition(origin, Screen.COURSE_DETAIL))
+            assertEquals(NavTransitionDirection.HERO_EXIT, resolveNavTransition(Screen.COURSE_DETAIL, origin))
+        }
+        assertEquals(NavTransitionDirection.PUSH, resolveNavTransition(Screen.AI_CONVERT, Screen.IMPORT_CONFIRM))
+        assertEquals(NavTransitionDirection.POP, resolveNavTransition(Screen.IMPORT_CONFIRM, Screen.AI_CONVERT))
+        assertEquals(NavTransitionDirection.PUSH, resolveNavTransition(Screen.AGENDA, Screen.SETTINGS))
+        assertEquals(NavTransitionDirection.PUSH, resolveNavTransition(Screen.MAIN, Screen.CALENDAR))
+        assertEquals(NavTransitionDirection.POP, resolveNavTransition(Screen.CALENDAR, Screen.SETTINGS))
+    }
+
+    @Test
     fun everyTopLevelAndNestedScreenHasTheExpectedBackDestination() {
         assertNull(Screen.MAIN.backDestination())
         assertEquals(Screen.MAIN, Screen.SETTINGS.backDestination())

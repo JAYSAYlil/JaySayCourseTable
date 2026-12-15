@@ -1,15 +1,12 @@
 package com.jaysay.coursetable.ui.screen
-import com.jaysay.coursetable.ui.components.AppAlertDialog as AlertDialog
-import com.jaysay.coursetable.ui.components.AppDropdownMenu as DropdownMenu
-import com.jaysay.coursetable.ui.components.AppFilterChip as FilterChip
-import com.jaysay.coursetable.ui.components.AppOutlinedButton as OutlinedButton
-import com.jaysay.coursetable.ui.components.AppAssistChip as AssistChip
-import com.jaysay.coursetable.ui.components.AppTextField as OutlinedTextField
-import com.jaysay.coursetable.ui.components.AppTextButton as TextButton
-import com.jaysay.coursetable.ui.components.AppIconButton as IconButton
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,12 +35,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.EditCalendar
 import androidx.compose.material.icons.rounded.EventBusy
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -59,20 +55,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.jaysay.coursetable.R
 import com.jaysay.coursetable.data.model.Course
 import com.jaysay.coursetable.data.model.ScheduleDateException
 import com.jaysay.coursetable.data.model.ScheduleDateResolver
 import com.jaysay.coursetable.data.model.ScheduleExceptionType
 import com.jaysay.coursetable.data.repository.TableData
+import com.jaysay.coursetable.ui.components.AppAlertDialog as AlertDialog
+import com.jaysay.coursetable.ui.components.AppDropdownMenu as DropdownMenu
+import com.jaysay.coursetable.ui.components.AppDropdownMenuItem as DropdownMenuItem
+import com.jaysay.coursetable.ui.components.AppFilterChip as FilterChip
+import com.jaysay.coursetable.ui.components.AppIconButton as IconButton
+import com.jaysay.coursetable.ui.components.AppOutlinedButton as OutlinedButton
 import com.jaysay.coursetable.ui.components.AppPanel
+import com.jaysay.coursetable.ui.components.AppTextButton as TextButton
+import com.jaysay.coursetable.ui.components.AppTextField as OutlinedTextField
 import com.jaysay.coursetable.ui.components.AppTopBar
 import com.jaysay.coursetable.ui.theme.AppShapes
 import com.jaysay.coursetable.ui.theme.AppSizes
@@ -157,12 +161,12 @@ fun CalendarExceptionScreen(
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding).testTag("academic-calendar-screen"),
-            contentPadding = PaddingValues(16.dp, 14.dp, 16.dp, 32.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(AppSpacing.screenH, AppSpacing.lg, AppSpacing.screenH, 32.dp),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.lg)
         ) {
             item {
                 AppPanel(selected = table.excludedWeeks.isNotEmpty() || table.dateExceptions.isNotEmpty()) {
-                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.padding(AppSpacing.cardInner), verticalAlignment = Alignment.CenterVertically) {
                         Surface(
                             shape = AppShapes.small,
                             color = MaterialTheme.colorScheme.primaryContainer,
@@ -183,7 +187,7 @@ fun CalendarExceptionScreen(
                                     table.dateExceptions.size
                                 ),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 12.sp
+                                style = MaterialTheme.typography.bodySmall
                             )
                         }
                     }
@@ -193,7 +197,7 @@ fun CalendarExceptionScreen(
                 Text(
                     stringResource(R.string.calendar_intro),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 13.sp,
+                    style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(horizontal = 2.dp)
                 )
             }
@@ -260,7 +264,7 @@ private fun SuspendedWeeksPanel(table: TableData, onToggle: (Int) -> Unit) {
                 else stringResource(R.string.calendar_suspended_selected, TimeUtils.formatWeeks(table.excludedWeeks)),
                 color = if (table.excludedWeeks.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant
                 else MaterialTheme.colorScheme.primary,
-                fontSize = 12.sp,
+                style = MaterialTheme.typography.bodySmall,
                 fontWeight = if (table.excludedWeeks.isEmpty()) FontWeight.Normal else FontWeight.Medium
             )
         }
@@ -339,7 +343,7 @@ private fun ExcludedWeekCell(
         Text(
             text = "$week",
             color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-            fontSize = 14.sp,
+            style = MaterialTheme.typography.bodyMedium,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.xs)
@@ -355,7 +359,7 @@ private fun WeekLabelsPanel(
     onDelete: (Int) -> Unit
 ) {
     AppPanel {
-        Column(Modifier.padding(16.dp)) {
+        Column(Modifier.padding(AppSpacing.cardInner)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SectionHeading(
                     icon = Icons.AutoMirrored.Rounded.Label,
@@ -374,20 +378,31 @@ private fun WeekLabelsPanel(
                     stringResource(R.string.calendar_labels_empty),
                     modifier = Modifier.padding(top = 12.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 12.sp
+                    style = MaterialTheme.typography.bodySmall
                 )
             } else {
                 Spacer(Modifier.height(8.dp))
                 labels.toSortedMap().forEach { (week, label) ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable { onEdit(week, label) }
-                            .padding(vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        AssistChip(onClick = { onEdit(week, label) }, label = { Text(stringResource(R.string.calendar_week_label_short, week)) })
-                        Spacer(Modifier.width(10.dp))
-                        Text(label, modifier = Modifier.weight(1f), fontWeight = FontWeight.Medium)
-                        Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val interaction = remember { MutableInteractionSource() }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier.weight(1f).heightIn(min = 52.dp)
+                                .pressScale(interaction, 0.97f)
+                                .clickable(interactionSource = interaction, indication = null) { onEdit(week, label) }
+                                .padding(vertical = AppSpacing.md),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(shape = AppShapes.small, color = MaterialTheme.colorScheme.secondaryContainer) {
+                                Text(
+                                    stringResource(R.string.calendar_week_label_short, week),
+                                    modifier = Modifier.padding(horizontal = AppSpacing.md, vertical = AppSpacing.xs),
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                            Spacer(Modifier.width(AppSpacing.md))
+                            Text(label, modifier = Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                            Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         IconButton(onClick = { onDelete(week) }) {
                             Icon(Icons.Rounded.Delete, stringResource(R.string.calendar_delete_week_label))
                         }
@@ -408,7 +423,7 @@ private fun DateArrangementsPanel(
     onDelete: (String) -> Unit
 ) {
     AppPanel {
-        Column(Modifier.padding(16.dp)) {
+        Column(Modifier.padding(AppSpacing.cardInner)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SectionHeading(
                     icon = Icons.Rounded.EditCalendar,
@@ -427,7 +442,7 @@ private fun DateArrangementsPanel(
                     stringResource(R.string.calendar_empty),
                     modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 12.sp
+                    style = MaterialTheme.typography.bodySmall
                 )
             } else {
                 Spacer(Modifier.height(8.dp))
@@ -463,11 +478,13 @@ private fun DateArrangementRow(
             ScheduleExceptionType.MAKEUP -> item.makeupCourse?.courseName ?: stringResource(R.string.calendar_makeup)
         }
     }
+    val interaction = remember { MutableInteractionSource() }
     Row(
-        Modifier.fillMaxWidth()
+        Modifier.fillMaxWidth().heightIn(min = 52.dp)
+            .pressScale(interaction, 0.97f)
             .testTag("edit-date-arrangement-${item.id}")
-            .clickable { onEdit(item) }
-            .padding(vertical = 10.dp),
+            .clickable(interactionSource = interaction, indication = null) { onEdit(item) }
+            .padding(vertical = AppSpacing.md),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
@@ -475,7 +492,7 @@ private fun DateArrangementRow(
                 Text(dateText, fontWeight = FontWeight.Bold)
                 week?.let {
                     Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.calendar_week_label_short, it), color = MaterialTheme.colorScheme.primary, fontSize = 11.sp)
+                    Text(stringResource(R.string.calendar_week_label_short, it), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
                 }
             }
             Spacer(Modifier.height(4.dp))
@@ -487,11 +504,11 @@ private fun DateArrangementRow(
                     item.type.label(),
                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    fontSize = 11.sp,
+                    style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Medium
                 )
             }
-            Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
         Icon(
             Icons.Rounded.ChevronRight,
@@ -516,7 +533,7 @@ private fun SectionHeading(
         Spacer(Modifier.width(11.dp))
         Column {
             Text(title, fontWeight = FontWeight.Bold)
-            Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -593,15 +610,23 @@ private fun DateArrangementDialog(
                         ScheduleExceptionType.MAKEUP -> stringResource(R.string.calendar_arrangement_makeup)
                     },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 12.sp
+                    style = MaterialTheme.typography.bodySmall
                 )
-                if (type != ScheduleExceptionType.DAY_OFF) {
+                AnimatedVisibility(
+                    visible = type != ScheduleExceptionType.DAY_OFF,
+                    enter = expandVertically(Motion.interactiveCriticallyDamped()) + fadeIn(Motion.eased(160)),
+                    exit = shrinkVertically(Motion.interactiveCriticallyDamped()) + fadeOut(Motion.exitEased(110))
+                ) {
                     Box {
                         OutlinedButton(onClick = { courseMenu = true }, modifier = Modifier.fillMaxWidth()) {
                             Text(course?.courseName ?: stringResource(R.string.calendar_select_course), Modifier.weight(1f))
                             Icon(Icons.Rounded.ChevronRight, null)
                         }
-                        DropdownMenu(expanded = courseMenu, onDismissRequest = { courseMenu = false }) {
+                        DropdownMenu(
+                            expanded = courseMenu,
+                            onDismissRequest = { courseMenu = false },
+                            transformOrigin = TransformOrigin(0.5f, 0f)
+                        ) {
                             courses.distinctBy(Course::seriesKey).forEach { item ->
                                 DropdownMenuItem(
                                     text = { Text(item.courseName) },
@@ -669,6 +694,7 @@ private fun WeekLabelDialog(
                     }
                     DropdownMenu(
                         expanded = weekMenu,
+                        transformOrigin = TransformOrigin(0.5f, 0f),
                         onDismissRequest = { weekMenu = false },
                         modifier = Modifier.heightIn(max = 320.dp)
                     ) {

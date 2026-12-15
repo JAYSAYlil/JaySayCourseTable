@@ -7,6 +7,12 @@ import com.jaysay.coursetable.ui.components.AppTextField as OutlinedTextField
 import com.jaysay.coursetable.ui.components.AppTextButton as TextButton
 import com.jaysay.coursetable.ui.components.AppFilledTonalButton as FilledTonalButton
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -49,6 +55,19 @@ import com.jaysay.coursetable.data.parser.TextColumnMapping
 import com.jaysay.coursetable.data.parser.TextScheduleParser
 import com.jaysay.coursetable.data.repository.TableData
 import com.jaysay.coursetable.ui.theme.AppShapes
+import com.jaysay.coursetable.ui.theme.AppSpacing
+import com.jaysay.coursetable.ui.theme.Motion
+
+@Composable
+internal fun ExpandableContent(visible: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(Motion.interactiveCriticallyDamped()) + fadeIn(Motion.eased(160)),
+        exit = shrinkVertically(Motion.interactiveCriticallyDamped()) + fadeOut(Motion.exitEased(110))
+    ) {
+        content()
+    }
+}
 
 /** 手工新增/编辑课程时待用户确认的冲突信息；确认后执行原保存动作。 */
 internal data class PendingConflictChange(
@@ -75,7 +94,8 @@ internal fun DetailDeleteConfirmDialog(
         containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(24.dp),
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding()
+                .padding(horizontal = AppSpacing.screenH).padding(bottom = AppSpacing.xl),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Icon(
@@ -180,7 +200,8 @@ internal fun EncryptedImportPasswordDialog(
         containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(24.dp),
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding()
+                .padding(horizontal = AppSpacing.screenH).padding(bottom = AppSpacing.xl),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Icon(
@@ -241,7 +262,8 @@ internal fun BackupRestoreConfirmDialog(
         containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(24.dp),
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding()
+                .padding(horizontal = AppSpacing.screenH).padding(bottom = AppSpacing.xl),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
@@ -381,7 +403,7 @@ internal fun PasteImportDialog(
                     )
                     Switch(checked = mappingMode, onCheckedChange = { mappingMode = it })
                 }
-                if (mappingMode) {
+                ExpandableContent(visible = mappingMode) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ColumnIndexField(stringResource(R.string.dialog_label_column_course), nameColumn, { nameColumn = it }, Modifier.weight(1f))
@@ -393,12 +415,12 @@ internal fun PasteImportDialog(
                             ColumnIndexField(stringResource(R.string.dialog_label_column_period), periodColumn, { periodColumn = it }, Modifier.weight(1f))
                             ColumnIndexField(stringResource(R.string.dialog_label_column_week), weekColumn, { weekColumn = it }, Modifier.weight(1f))
                         }
+                        Text(
+                            stringResource(R.string.dialog_text_zero_means_no_column),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                    Text(
-                        stringResource(R.string.dialog_text_zero_means_no_column),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
                 OutlinedTextField(
                     value = pasteText,

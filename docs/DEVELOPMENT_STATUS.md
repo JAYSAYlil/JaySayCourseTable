@@ -1,6 +1,15 @@
 # 开发交接状态
 
-更新时间：2026-12-13
+更新时间：2026-12-15
+
+## 本轮（v3.4.39，公开发布：全应用界面规范统一与弹性非线性动效升级）
+
+- 当前版本：3.4.39 / versionCode 159。
+- 仅优化界面视觉规范与动效体验，未修改任何 `data/`、`widget/` 实质功能及 `ScheduleGrid`/`MonthGrid`/`DayScheduleView` 受保护紧凑布局契约。
+- 动效引擎与控件：建立弹性灵动四档弹簧体系（`snappy` / `interactive` / `page` / `momentum` + `interactiveCriticallyDamped` 尺寸守护 + 非对称贝塞尔 `enterEasing`/`exitEasing`）；升级 `pressScale`、基础控件（开关按压拉长、复选/单选弹性弹入、输入框聚焦高亮）、弹窗自定义 `pathInterpolator` 动画、触发角锚定下拉菜单及 `AppDropdownMenuItem`、日期/时间选择器连续滚轮插值与 `rememberSheetDismiss` 统一。
+- 页面与主课表：以显式导航拓扑替代枚举 `ordinal` 判定，修复 `AI_CONVERT ↔ IMPORT_CONFIRM` 方向反转；全屏页面统一 Push/Pop 视差弹性转场，对称化课程详情 Hero 转场并为日程卡片补齐 Hero 坐标注册；主课表四视图切换、顶栏搜索栏、周进度标尺、日视图星期条与周内空态均补齐非线性过渡，周视图对齐单页阻尼翻页。
+- 界面统一与热区加固：统一所有二级页面水平边距为 `20.dp`（主课表顶部对齐 `16.dp`）、卡片内边距 `16.dp` 与底部抽屉 `navigationBarsPadding()`；清理非网格页面散落硬编码字号与碎片圆角，修正 `AppPanelShape` 漂移与日程卡字号层级倒挂；分组卡片统一柔和无描边风格；设置页 8 套主题色升级为 2×4 宽松网格，分离顶栏课表名与今日摘要点击区，并全面加固交互热区至 ≥ 44–52dp。
+- 验证与交付：218 项 JVM 单元测试（含新增路由方向与 `MotionTokensTest` 契约测试）全通过，`compileDebugAndroidTestKotlin` 通过，Release Lint 0 错误，发布前本地审计与原兼容升级证书 v2/v3 签名校验通过。签名 APK 位于 `交付成品/JaySayCourseTable-v3.4.39-release.apk`（2,351,482 字节，SHA-256 `B40D7F62CB0AF8158591C0C0D24E49D1DC91D73F5880A68CFE9C816BF29103FC`）。经用户真机实测确认后，已通过脱敏检查并公开发布 GitHub Release v3.4.39。
 
 ## 本轮（v3.4.38，公开发布：桌面小组件全厂商与全网格布局自适应）
 
