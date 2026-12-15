@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -31,6 +32,8 @@ import java.time.LocalDate
 class ReminderEndToEndTest {
 
     private fun grantNotificationPermission() {
+        // Older Android releases do not have a runtime notification permission.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
             ApplicationProvider.getApplicationContext<Context>().packageName,
             Manifest.permission.POST_NOTIFICATIONS

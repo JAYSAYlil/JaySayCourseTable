@@ -2,6 +2,7 @@ package com.jaysay.coursetable.ui.screen
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
@@ -50,9 +51,16 @@ class RevisionVisualTest {
         rule.setContent { JaySayTheme(themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT) {
             CourseEditDialog(courses.first(), totalWeeks = 20, onSave = { _, _ -> }, onDelete = {}, onDismiss = {})
         } }
-        capture("editor-${if (dark) "dark" else "light"}", "course-edit-dialog")
+        rule.onNodeWithTag("course-edit-dialog").assertExists()
+        // Compose cannot capture a separate dialog window below Android 9.
+        val canCaptureDialog = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+        if (canCaptureDialog) {
+            capture("editor-${if (dark) "dark" else "light"}", "course-edit-dialog")
+        }
         rule.onNodeWithTag("course-apply-from-week").performScrollTo().performClick().assertIsOn()
-        capture("editor-scope-${if (dark) "dark" else "light"}", "course-edit-dialog")
+        if (canCaptureDialog) {
+            capture("editor-scope-${if (dark) "dark" else "light"}", "course-edit-dialog")
+        }
     }
     @Test fun detailLight() {
         var closes = 0
