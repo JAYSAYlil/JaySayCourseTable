@@ -49,12 +49,9 @@ jobs:
 
   ui-api34:
     name: UI tests (API 34)
-    # 仅在 PR / 手动 / 每周计划时运行：GitHub Actions 的模拟器为软件渲染，
-    # push 触发时偶发超时会把 main 标红；本地模拟器已全量验证。
+    # API 34 仅在 PR / 手动 / 每周计划时运行，push 不触发模拟器测试。
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
-    # ubuntu-22.04 runners provide KVM for hardware-accelerated emulator boots;
-    # the newer hosted-compute ubuntu-latest image exposes no /dev/kvm access.
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -63,6 +60,40 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+      - name: Check emulator host before starting AVD
+        shell: bash
+        run: |
+          if [[ ! -c /dev/kvm ]]; then
+            echo '::error::/dev/kvm is missing. Use a Linux runner with KVM instead of software fallback.'
+            exit 1
+          fi
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+          fi
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            echo '::error::The runner cannot read and write /dev/kvm.'
+            exit 1
+          fi
+          # Check that KVM can create a VM before the action installs the Android SDK.
+          python3 - <<'PYKVM'
+          import fcntl
+          import os
+
+          KVM_GET_API_VERSION = 0xAE00
+          KVM_CREATE_VM = 0xAE01
+          try:
+              with open("/dev/kvm", "r+b", buffering=0) as kvm:
+                  if fcntl.ioctl(kvm, KVM_GET_API_VERSION, 0) != 12:
+                      raise OSError("unexpected KVM API version")
+                  os.close(fcntl.ioctl(kvm, KVM_CREATE_VM, 0))
+          except OSError as exc:
+              raise SystemExit(f"::error::KVM virtual machine could not be created: {exc}") from None
+          PYKVM
+          if [[ "$(dpkg-query -W -f='${db:Status-Status}' libpulse0 2>/dev/null)" != installed ]]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libpulse0
+          fi
       - name: Run API 34 instrumentation tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -74,13 +105,14 @@ jobs:
           # 之前写成 boot-timeout: 600000，action 直接忽略（日志里是 "Unexpected input(s) 'boot-timeout'"），
           # 启动超时退回默认值，计划任务里的 API 34 作业就停在 "Timeout waiting for emulator to boot."。
           emulator-boot-timeout: 900
-          emulator-options: -no-snapshot -no-audio -gpu swiftshader_indirect
+          emulator-options: -no-window -no-snapshot -no-audio -gpu swiftshader_indirect
+          disable-linux-hw-accel: false
           script: ./gradlew --stacktrace :app:connectedDebugAndroidTest
 
   ui-legacy:
     name: UI tests (API ${{ matrix.api-level }})
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_legacy_matrix)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -92,6 +124,40 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+      - name: Check emulator host before starting AVD
+        shell: bash
+        run: |
+          if [[ ! -c /dev/kvm ]]; then
+            echo '::error::/dev/kvm is missing. Use a Linux runner with KVM instead of software fallback.'
+            exit 1
+          fi
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+          fi
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            echo '::error::The runner cannot read and write /dev/kvm.'
+            exit 1
+          fi
+          # Check that KVM can create a VM before the action installs the Android SDK.
+          python3 - <<'PYKVM'
+          import fcntl
+          import os
+
+          KVM_GET_API_VERSION = 0xAE00
+          KVM_CREATE_VM = 0xAE01
+          try:
+              with open("/dev/kvm", "r+b", buffering=0) as kvm:
+                  if fcntl.ioctl(kvm, KVM_GET_API_VERSION, 0) != 12:
+                      raise OSError("unexpected KVM API version")
+                  os.close(fcntl.ioctl(kvm, KVM_CREATE_VM, 0))
+          except OSError as exc:
+              raise SystemExit(f"::error::KVM virtual machine could not be created: {exc}") from None
+          PYKVM
+          if [[ "$(dpkg-query -W -f='${db:Status-Status}' libpulse0 2>/dev/null)" != installed ]]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libpulse0
+          fi
       - name: Run legacy instrumentation tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -100,4 +166,5 @@ jobs:
           profile: pixel_2
           disable-animations: true
           emulator-boot-timeout: 900
+          disable-linux-hw-accel: false
           script: ./gradlew --stacktrace :app:connectedDebugAndroidTest
