@@ -30,6 +30,7 @@ class ParallelScheduleUiTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
     private val width = mutableIntStateOf(1280)
     private val tall = mutableStateOf(false)
+    private val fontScale = mutableStateOf(1f)
     private lateinit var model: MainViewModel
     private lateinit var original: TableData
     private val course = Course("parallel", "Calculus", "", "", 0f, (1..20).toList(), 1, 9, 10,
@@ -58,7 +59,7 @@ class ParallelScheduleUiTest {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val height = if (tall.value) 1200 else if (width.intValue == 1280) 700 else 800
                     val scale = minOf(constraints.maxWidth / 1280f, constraints.maxHeight / maxOf(800, height).toFloat())
-                    CompositionLocalProvider(LocalDensity provides Density(scale, 1f)) {
+                    CompositionLocalProvider(LocalDensity provides Density(scale, fontScale.value)) {
                         Box(Modifier.size(width.intValue.dp, height.dp)) {
                             activity.AppContent()
                         }
@@ -215,8 +216,47 @@ class ParallelScheduleUiTest {
         assertEquals(listOf(moving), model.state.courses)
     }
 
+    private fun assertAligned() {
+        fun bounds(name: String) = tag(name).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        fun sameRow(left: String, right: String) {
+            val first = bounds(left)
+            val second = bounds(right)
+            assertEquals("$left / $right top", first.top, second.top, 0f)
+            assertEquals("$left / $right bottom", first.bottom, second.bottom, 0f)
+        }
+        sameRow("week-navigation", "preview-week-navigation")
+        sameRow("week-navigation", "preview-dates")
+        sameRow("week-ruler", "preview-ruler")
+        sameRow("day-header", "preview-day-header")
+        assertEquals(bounds("schedule-scroll").top, bounds("preview-scroll").top, 0f)
+    }
+
+    @Test fun pairedRowsStayAlignedAcrossResizeSearchAndCalendar() {
+        assertAligned()
+        val overview = tag("preview-week-13").fetchSemanticsNode()
+        val padding = with(overview.layoutInfo.density) { 8.dp.roundToPx() }
+        assertEquals(overview.boundsInRoot.bottom + padding,
+            tag("week-navigation").fetchSemanticsNode().boundsInRoot.top, 0f)
+        assertEquals(tag("week-ruler").fetchSemanticsNode().boundsInRoot.bottom,
+            tag("day-header").fetchSemanticsNode().boundsInRoot.top, 0f)
+        rule.runOnIdle { tall.value = true }
+        resize(860)
+        assertAligned()
+        resize(1280)
+        rule.runOnIdle { fontScale.value = 1.5f }
+        assertAligned()
+        val table = model.state.activeTable
+        install(table.copy(weekLabels = mapOf(12 to "Review")))
+        assertAligned()
+        install(table.copy(weekLabels = mapOf(13 to "Next week with a very long calendar label")))
+        assertAligned()
+        tag("course-search-button").performClick()
+        tag("course-search-input").assertIsDisplayed()
+        assertAligned()
+    }
+
     @Test fun gridListAndSingleFollowWeekAndCalendar() {
-        tag("preview-scroll").assertIsDisplayed()
+        assertAligned()
         tag("week-swipe-area").performTouchInput { swipeLeft() }
         tag("preview-week-14").assertIsDisplayed()
         rule.runOnIdle { model.setWeek(12) }
@@ -227,6 +267,7 @@ class ParallelScheduleUiTest {
                 makeupCourse = course.copy(courseName = "Makeup")))))
         tag("preview-course-card-1-9").assertDoesNotExist()
         tag("preview-course-card-3-9").assertExists()
+        assertAligned()
         resize(720)
         tag("preview-list").assertIsDisplayed()
         rule.onNodeWithText("Break").assertExists()

@@ -535,6 +535,13 @@
     <string name="ai_excel_error_conversion">转换失败。请检查接口地址、模型和网络后重试。</string>
     <string name="parallel_end">已到学期末</string>
     <string name="parallel_week">下周 · 第 %1$d 周</string>
+    <string name="parallel_preview_title">下周预览</string>
+    <string name="parallel_preview_subtitle">%1$s – %2$s · %3$d 天有课</string>
+    <string name="parallel_preview_subtitle_empty">%1$s – %2$s · 暂无排课</string>
+    <string name="parallel_week_progress">第 %1$d/%2$d 周</string>
+    <string name="parallel_week_next_suffix">" · 下周"</string>
+    <string name="parallel_regular_week">按常规课表上课</string>
+    <string name="parallel_next_adjustments">下周特殊安排</string>
     <string name="parallel_empty">下周暂无课程</string>
     <string name="parallel_periods">第 %1$d–%2$d 节</string>
     <string name="edit_discard_title">放弃未保存的修改？</string>

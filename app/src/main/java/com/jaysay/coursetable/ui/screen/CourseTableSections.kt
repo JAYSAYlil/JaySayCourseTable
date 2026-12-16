@@ -51,6 +51,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -169,7 +170,8 @@ internal fun WeekProgressRuler(progress: Float, modifier: Modifier = Modifier) {
 @Composable
 internal fun CalendarContextStrip(
     status: AcademicCalendarWeekStatus,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    preview: Boolean = false
 ) {
     val details = buildList {
         if (status.suspended) add(stringResource(R.string.course_calendar_detail_suspended))
@@ -177,11 +179,12 @@ internal fun CalendarContextStrip(
         if (status.cancelledCount > 0) add(stringResource(R.string.course_calendar_detail_cancelled, status.cancelledCount))
         if (status.makeupCount > 0) add(stringResource(R.string.course_calendar_detail_makeup, status.makeupCount))
     }
-    val title = status.label ?: if (status.suspended) {
-        stringResource(R.string.course_calendar_context_suspended)
-    } else {
-        stringResource(R.string.course_calendar_context_default)
-    }
+    val title = status.label ?: stringResource(when {
+        status.suspended -> R.string.course_calendar_context_suspended
+        !status.hasCalendarContext -> R.string.parallel_regular_week
+        preview -> R.string.parallel_next_adjustments
+        else -> R.string.course_calendar_context_default
+    })
     val icon = when {
         status.suspended -> Icons.Rounded.EventBusy
         status.label != null -> Icons.AutoMirrored.Rounded.Label
@@ -190,7 +193,7 @@ internal fun CalendarContextStrip(
     val interaction = remember { MutableInteractionSource() }
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp)
-            .testTag("calendar-context-strip")
+            .testTag(if (preview) "preview-calendar-strip" else "calendar-context-strip")
             .pressScale(interaction)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         shape = AppShapes.small,
@@ -230,20 +233,22 @@ internal fun DayHeader(
     isTodayWeek: Boolean,
     todayDow: Int,
     dayStatuses: Map<Int, AcademicCalendarDayStatus>,
-    onDayClick: ((Int) -> Unit)?
+    onDayClick: ((Int) -> Unit)?,
+    modifier: Modifier = Modifier
 ) {
-    Row(modifier = Modifier.fillMaxWidth().height(48.dp)) {
+    val headerHeight = with(LocalDensity.current) { maxOf(48.dp, 14.sp.toDp() + 12.sp.toDp() + 8.dp) }
+    Row(modifier = modifier.fillMaxWidth().height(headerHeight)) {
         Box(modifier = Modifier.width(timeWidth).fillMaxHeight(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     stringResource(R.string.course_period_label),
-                    fontSize = 11.sp,
+                    fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     stringResource(R.string.course_time_label),
-                    fontSize = 8.sp,
+                    fontSize = 8.sp, lineHeight = 12.sp, maxLines = 1,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }

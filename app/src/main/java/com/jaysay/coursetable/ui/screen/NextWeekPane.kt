@@ -1,10 +1,15 @@
 package com.jaysay.coursetable.ui.screen
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Label
+import androidx.compose.material.icons.rounded.EditCalendar
+import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -13,15 +18,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.jaysay.coursetable.R
-import com.jaysay.coursetable.timeColumnWidth
 import com.jaysay.coursetable.data.model.*
 import com.jaysay.coursetable.data.repository.TableData
+import com.jaysay.coursetable.ui.theme.AppShapes
 import com.jaysay.coursetable.ui.theme.buildResolvedCourseColorMap
 import com.jaysay.coursetable.ui.theme.coursePalette
 import com.jaysay.coursetable.util.TimeUtils
-import com.jaysay.coursetable.util.rememberToday
 
 internal fun resolveWeekGroups(
     days: List<Int>, coursesByDay: Map<Int, List<Course>>, week: Int, semesterStart: String,
@@ -35,11 +43,32 @@ internal fun resolveWeekGroups(
     }
 }.toMap()
 
-@Composable
-internal fun NextWeekPane(
-    table: TableData, week: Int?, grid: Boolean, hideTimes: Boolean, scroll: ScrollState,
-    hasCustomBackground: Boolean, onOpen: (Course, Int) -> Unit
+internal class WeekPreview(
+    val week: Int,
+    val days: List<Int>,
+    courses: List<Course>,
+    semesterStart: String,
+    val totalWeeks: Int,
+    excluded: Set<Int>,
+    exceptions: List<ScheduleDateException>,
+    labels: Map<Int, String>
 ) {
+    val status = AcademicCalendarStatusResolver.week(week, semesterStart, totalWeeks, excluded, exceptions, labels)
+    val dates = days.mapNotNull { day ->
+        TimeUtils.semesterDateOrNull(semesterStart, week, day)?.let { date ->
+            day to AcademicCalendarStatusResolver.day(date, semesterStart, totalWeeks, excluded, exceptions, labels)
+        }
+    }.toMap()
+    val groups = resolveWeekGroups(days, courses.groupBy(Course::dayOfWeek), week, semesterStart,
+        totalWeeks, excluded, exceptions)
+    val entries = groups.values.flatten()
+    val activeDayCount = groups.values.count { it.isNotEmpty() }
+    val startRefDate = TimeUtils.refDate(week, days.first(), semesterStart)
+    val endRefDate = TimeUtils.refDate(week, days.last(), semesterStart)
+}
+
+@Composable
+internal fun NextWeekPane(table: TableData, week: Int?, scroll: ScrollState, onOpen: (Course, Int) -> Unit) {
     if (week == null) {
         Box(Modifier.fillMaxSize().safeDrawingPadding().testTag("preview-end"), Alignment.Center) {
             Text(stringResource(R.string.parallel_end), style = MaterialTheme.typography.titleLarge)
@@ -50,43 +79,24 @@ internal fun NextWeekPane(
     val colors = remember(table.courses, dark) { buildResolvedCourseColorMap(table.courses, dark) }
     val workWeek = table.viewMode == ScheduleViewMode.WORK_WEEK
     val days = if (workWeek) (1..5).toList() else (1..7).toList()
-    val excluded = remember(table.excludedWeeks) { table.excludedWeeks.toSet() }
-    val status = remember(table, week) {
-        AcademicCalendarStatusResolver.week(week, table.semesterStart, table.totalWeeks, excluded, table.dateExceptions, table.weekLabels)
+    val preview = remember(table, week) {
+        WeekPreview(week, days, table.courses, table.semesterStart, table.totalWeeks,
+            table.excludedWeeks.toSet(), table.dateExceptions, table.weekLabels)
     }
-    val dates = remember(table, week) {
-        days.mapNotNull { day -> TimeUtils.semesterDateOrNull(table.semesterStart, week, day)?.let { date ->
-            day to AcademicCalendarStatusResolver.day(date, table.semesterStart, table.totalWeeks, excluded, table.dateExceptions, table.weekLabels)
-        } }.toMap()
-    }
-    val groups = remember(table, week) {
-        resolveWeekGroups(days, table.courses.groupBy(Course::dayOfWeek), week, table.semesterStart,
-            table.totalWeeks, excluded, table.dateExceptions)
-    }
-    val courses = remember(groups) { groups.values.flatten() }
-    Column(Modifier.fillMaxSize().safeDrawingPadding().testTag("preview-week-$week")) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(stringResource(R.string.parallel_week, week), style = MaterialTheme.typography.titleLarge)
-            status.label?.let { Text(it, color = MaterialTheme.colorScheme.primary, maxLines = 2) }
-            if (status.suspended) Text(stringResource(R.string.course_week_suspended, week))
-            if (status.makeupCount > 0) Text(stringResource(R.string.course_calendar_detail_makeup, status.makeupCount))
-        }
-        if (grid) {
-            val today = rememberToday().value
-            val todayWeek = TimeUtils.semesterWeekOrNull(table.semesterStart, table.totalWeeks, today) ?: -1
-            val gutter = timeColumnWidth(table.viewMode, hideTimes).dp
-            DayHeader(days, gutter, week, table.semesterStart, todayWeek == week, today.dayOfWeek.value, dates, null)
-            Column(Modifier.fillMaxSize().testTag("preview-scroll").verticalScroll(scroll)) {
-                TableGrid(
-                    courses, colors, days, gutter, if (workWeek) 116.dp else 106.dp, week,
-                    onCourseClick = { onOpen(it, week) }, onEmptyCellClick = { _, _ -> },
-                    periodTimes = table.periods, dark = dark, todayWeek = todayWeek, todayDow = today.dayOfWeek.value,
-                    viewMode = table.viewMode, hasCustomBackground = hasCustomBackground, hideTimeSlots = hideTimes, preview = true
-                )
-            }
-        } else {
+    with(preview) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding().testTag("preview-week-$week")) {
+            NextWeekListHeader(
+                week = week,
+                totalWeeks = table.totalWeeks,
+                courseCount = entries.size,
+                activeDayCount = activeDayCount,
+                startRefDate = startRefDate,
+                endRefDate = endRefDate,
+                status = status,
+                dark = dark
+            )
             Column(Modifier.fillMaxSize().testTag("preview-list").verticalScroll(scroll).padding(horizontal = 16.dp)) {
-                if (courses.isEmpty() && !status.suspended) Text(stringResource(R.string.parallel_empty))
+                if (entries.isEmpty() && !status.suspended) Text(stringResource(R.string.parallel_empty))
                 groups.forEach { (day, entries) ->
                     val date = dates[day] ?: return@forEach
                     if (entries.isNotEmpty() || date.hasDateAdjustment) {
@@ -115,5 +125,242 @@ internal fun NextWeekPane(
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun WeekPreview.Overview(dark: Boolean) {
+    val subtitleText = if (activeDayCount > 0) {
+        stringResource(R.string.parallel_preview_subtitle, startRefDate, endRefDate, activeDayCount)
+    } else {
+        stringResource(R.string.parallel_preview_subtitle_empty, startRefDate, endRefDate)
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().testTag("preview-week-$week")) {
+        val narrowWindow = maxWidth < 360.dp
+        val badgeWidth = maxWidth * 0.38f
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(Modifier.weight(1f)) {
+                Box(modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
+                    Text(
+                        text = stringResource(R.string.parallel_preview_title),
+                        style = if (narrowWindow) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.4).sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 28.dp)
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Text(
+                        text = subtitleText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            val badgeText = status.label ?: stringResource(R.string.parallel_week_progress, week, totalWeeks.coerceAtLeast(1))
+            val badgeIcon = when {
+                status.suspended -> Icons.Rounded.EventBusy
+                status.label != null -> Icons.AutoMirrored.Rounded.Label
+                status.hasCalendarContext -> Icons.Rounded.EditCalendar
+                else -> null
+            }
+            Surface(
+                modifier = Modifier.widthIn(max = badgeWidth),
+                shape = AppShapes.small,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (dark) 0.88f else 0.76f),
+                border = BorderStroke(
+                    0.75.dp,
+                    MaterialTheme.colorScheme.primary.copy(alpha = if (dark) 0.56f else 0.30f)
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    badgeIcon?.let { icon ->
+                        Icon(
+                            icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun WeekPreview.Navigation(navigationHeight: Dp, dark: Boolean) {
+    val courseCount = entries.size
+    val capsuleSummary = when {
+        status.suspended && status.label != null -> stringResource(R.string.course_week_label_suspended, status.label)
+        status.suspended -> stringResource(R.string.course_calendar_context_suspended)
+        status.label != null -> stringResource(R.string.course_week_label_count, status.label, courseCount)
+        status.dateAdjustmentCount > 0 -> stringResource(
+            R.string.course_week_adjustment_count, courseCount, status.dateAdjustmentCount
+        )
+        else -> stringResource(R.string.course_week_course_count, courseCount) +
+            stringResource(R.string.parallel_week_next_suffix)
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(navigationHeight)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            modifier = Modifier.weight(1f).fillMaxHeight().testTag("preview-week-navigation"),
+            shape = AppShapes.medium,
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (dark) 0.76f else 0.62f),
+            border = BorderStroke(
+                0.75.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
+            )
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = stringResource(R.string.course_week_number, week),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = capsuleSummary,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Surface(
+            modifier = Modifier.width(70.dp).fillMaxHeight().testTag("preview-dates"),
+            shape = AppShapes.medium,
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (dark) 0.70f else 0.54f),
+            border = BorderStroke(
+                0.75.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.68f)
+            )
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = startRefDate,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
+                Text(
+                    text = endRefDate,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    lineHeight = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NextWeekListHeader(
+    week: Int,
+    totalWeeks: Int,
+    courseCount: Int,
+    activeDayCount: Int,
+    startRefDate: String,
+    endRefDate: String,
+    status: AcademicCalendarWeekStatus,
+    dark: Boolean
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = stringResource(R.string.parallel_week, week),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Surface(
+                shape = AppShapes.small,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (dark) 0.85f else 0.72f)
+            ) {
+                Text(
+                    text = stringResource(R.string.parallel_week_progress, week, totalWeeks.coerceAtLeast(1)),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+        }
+        Text(
+            text = if (activeDayCount > 0) {
+                stringResource(R.string.parallel_preview_subtitle, startRefDate, endRefDate, activeDayCount) +
+                    " · " + stringResource(R.string.course_week_course_count, courseCount)
+            } else {
+                stringResource(R.string.parallel_preview_subtitle_empty, startRefDate, endRefDate)
+            },
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        status.label?.let { Text(it, color = MaterialTheme.colorScheme.primary, maxLines = 2) }
+        if (status.suspended) Text(stringResource(R.string.course_week_suspended, week))
+        if (status.makeupCount > 0) Text(stringResource(R.string.course_calendar_detail_makeup, status.makeupCount))
     }
 }

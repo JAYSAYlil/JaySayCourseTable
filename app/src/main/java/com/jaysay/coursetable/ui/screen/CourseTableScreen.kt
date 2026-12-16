@@ -24,7 +24,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -65,6 +64,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.runtime.CompositionLocalProvider
@@ -87,6 +87,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
@@ -115,6 +116,7 @@ import com.jaysay.coursetable.ui.theme.Motion
 import com.jaysay.coursetable.ui.theme.buildResolvedCourseColorMap
 import com.jaysay.coursetable.util.TimeUtils
 import com.jaysay.coursetable.util.rememberToday
+import com.jaysay.coursetable.previewWeek
 import com.jaysay.coursetable.timeColumnWidth
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -131,6 +133,27 @@ private fun viewModeIcon(mode: ScheduleViewMode) = when (mode) {
     ScheduleViewMode.DAY -> Icons.Rounded.CalendarViewDay
     ScheduleViewMode.MONTH -> Icons.Rounded.CalendarViewMonth
     else -> Icons.Rounded.ViewWeek
+}
+
+@Composable
+private fun WeekRow(
+    preview: WeekPreview?,
+    previewVisible: Boolean,
+    modifier: Modifier = Modifier,
+    secondary: @Composable WeekPreview.() -> Unit,
+    primary: @Composable () -> Unit
+) {
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+        Box(Modifier.weight(1f)) { primary() }
+        if (preview != null) {
+            val pane = Modifier.weight(1f)
+            val measureOnly = if (previewVisible) pane else pane.clearAndSetSemantics {}.layout { measurable, constraints ->
+                val content = measurable.measure(constraints)
+                layout(content.width, content.height) {}
+            }
+            Box(measureOnly) { preview.secondary() }
+        }
+    }
 }
 
 @Composable
@@ -234,7 +257,10 @@ fun CourseTableScreen(
     selectedKey: String? = null,
     onWeekCourseClick: (Course, Int) -> Unit = { course, _ -> onCourseClick(course) },
     moveContext: Any = courses,
-    onCourseMove: ((Course) -> Unit)? = null
+    onCourseMove: ((Course) -> Unit)? = null,
+    renderBackground: Boolean = true,
+    previewScroll: ScrollState? = null,
+    previewVisible: Boolean = true
 ) {
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.4f
     val bgColor = MaterialTheme.colorScheme.background
@@ -393,8 +419,12 @@ fun CourseTableScreen(
     }
 
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
-        Box(modifier = Modifier.fillMaxSize().background(bgColor)) {
-            if (customBackground != null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(if (renderBackground) bgColor else Color.Transparent)
+        ) {
+            if (renderBackground && customBackground != null) {
                 CustomBackgroundImage(customBackground)
                 if (customBackgroundOverlayEnabled) {
                     Box(
@@ -415,36 +445,45 @@ fun CourseTableScreen(
                 .safeDrawingPadding()
                 .testTag("course-table-screen")
         ) {
-        TodayOverviewSection(
-            tableName = tableName,
-            courses = courses,
-            periodTimes = periodTimes,
-            semesterStart = semesterStart,
-            totalWeeks = totalWeeks,
-            excludedWeekSet = excludedWeekSet,
-            dateExceptions = dateExceptions,
-            today = today,
-            awayFromToday = awayFromToday,
-            searchQuery = searchQuery,
-            onSearchQueryChange = { searchQuery = it },
-            onTableMenuClick = onTableMenuClick,
-            onAddCourseClick = onAddCourseClick,
-            onImportClick = onImportClick,
-            onLocateToday = {
-                // 月视图有独立的月份锚点；定位今天时同步月份，否则只回写周次不会改变月页。
-                if (viewMode == ScheduleViewMode.MONTH) {
-                    monthAnchorEpoch = today.withDayOfMonth(1).toEpochDay()
-                }
-                if (viewMode == ScheduleViewMode.DAY) {
-                    // Controller 自己负责学期边界钳制；新的定位命令会立即打断旧手势/动画。
-                    requestDayDate(today)
-                }
-                onLocateToday()
-            },
-            onAgendaClick = onAgendaClick,
-            onSettingsClick = onSettingsClick,
-            writesEnabled = readOnlyMessage == null
-        )
+        val next = previewScroll?.let { previewWeek(currentWeek, totalWeeks) }
+        val preview = remember(next, viewMode, courses, semesterStart, totalWeeks, excludedWeekSet, dateExceptions, weekLabels) {
+            next?.let {
+                WeekPreview(it, visibleDaysFor(viewMode), courses, semesterStart, totalWeeks,
+                    excludedWeekSet, dateExceptions, weekLabels)
+            }
+        }
+        WeekRow(preview, previewVisible, secondary = { Overview(dark) }) {
+            TodayOverviewSection(
+                tableName = tableName,
+                courses = courses,
+                periodTimes = periodTimes,
+                semesterStart = semesterStart,
+                totalWeeks = totalWeeks,
+                excludedWeekSet = excludedWeekSet,
+                dateExceptions = dateExceptions,
+                today = today,
+                awayFromToday = awayFromToday,
+                searchQuery = searchQuery,
+                onSearchQueryChange = { searchQuery = it },
+                onTableMenuClick = onTableMenuClick,
+                onAddCourseClick = onAddCourseClick,
+                onImportClick = onImportClick,
+                onLocateToday = {
+                    // 月视图有独立的月份锚点；定位今天时同步月份，否则只回写周次不会改变月页。
+                    if (viewMode == ScheduleViewMode.MONTH) {
+                        monthAnchorEpoch = today.withDayOfMonth(1).toEpochDay()
+                    }
+                    if (viewMode == ScheduleViewMode.DAY) {
+                        // Controller 自己负责学期边界钳制；新的定位命令会立即打断旧手势/动画。
+                        requestDayDate(today)
+                    }
+                    onLocateToday()
+                },
+                onAgendaClick = onAgendaClick,
+                onSettingsClick = onSettingsClick,
+                writesEnabled = readOnlyMessage == null
+            )
+        }
 
         readOnlyMessage?.let { message ->
             ReadOnlyRecoveryBanner(message = message, onRecoveryClick = onRecoveryClick)
@@ -458,7 +497,8 @@ fun CourseTableScreen(
             val navigationHeight = if (largeNavigationText) with(navigationDensity) {
                 17.sp.toDp() * 2 + 13.sp.toDp()
             } + 32.dp else 60.dp
-            Row(
+            WeekRow(preview, previewVisible, secondary = { Navigation(navigationHeight, dark) }) {
+                Row(
                 modifier = Modifier.fillMaxWidth().height(navigationHeight).padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -693,6 +733,7 @@ fun CourseTableScreen(
                         }
                     }
                 }
+                }
             }
 
             AnimatedVisibility(
@@ -705,20 +746,26 @@ fun CourseTableScreen(
                     animationSpec = Motion.interactive(),
                     label = "weekProgress"
                 )
-                // 周进度标尺：品牌双色渐变胶囊 + 当前周光点，替代 2dp 单色细条。
-                WeekProgressRuler(
-                    progress = animatedWeekProgress,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-                )
+                WeekRow(preview, previewVisible, secondary = {
+                    val progress by animateFloatAsState(
+                        week.toFloat() / totalWeeks.coerceAtLeast(1), Motion.interactive(), label = "previewProgress"
+                    )
+                    WeekProgressRuler(progress, Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("preview-ruler"))
+                }) {
+                    WeekProgressRuler(animatedWeekProgress, Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("week-ruler"))
+                }
             }
 
-            // 停课/特殊安排提示条：切到相关周次时快速展开淡入，离开时立即收起。
             AnimatedVisibility(
-                visible = weekStatus.hasCalendarContext,
+                visible = weekStatus.hasCalendarContext || preview?.status?.hasCalendarContext == true,
                 enter = expandVertically(Motion.interactiveCriticallyDamped()) + fadeIn(Motion.eased(Motion.DURATION_SHORT)),
                 exit = shrinkVertically(Motion.interactiveCriticallyDamped()) + fadeOut(Motion.exitEased(90))
             ) {
-                CalendarContextStrip(weekStatus, onCalendarContextClick)
+                WeekRow(preview, previewVisible, secondary = {
+                    CalendarContextStrip(status, onCalendarContextClick, preview = true)
+                }) {
+                    CalendarContextStrip(weekStatus, onCalendarContextClick)
+                }
             }
 
             AnimatedVisibility(
@@ -754,29 +801,35 @@ fun CourseTableScreen(
                 } else {
                     dayStatuses
                 }
-                DayHeader(
-                    visibleDays = if (viewMode == ScheduleViewMode.DAY) listOf(headerDate.dayOfWeek.value)
-                        else remember(viewMode) { visibleDaysFor(viewMode) },
-                    timeWidth = timeWidthFor(viewMode),
-                    currentWeek = if (viewMode == ScheduleViewMode.DAY) headerWeek else currentWeek,
-                    semesterStart = semesterStart,
-                    isTodayWeek = if (viewMode == ScheduleViewMode.DAY) headerWeek == todayWeek && todayWeek > 0 else isTodayWeek,
-                    todayDow = todayDow,
-                    dayStatuses = headerDayStatuses,
-                    onDayClick = { day ->
-                        dayOpenedFromMonth = false
-                        if (viewMode == ScheduleViewMode.DAY) {
-                            val weekStart = headerDate.minusDays((headerDate.dayOfWeek.value - 1).toLong())
-                            requestDayDate(weekStart.plusDays((day - 1).toLong()))
-                        } else {
-                            TimeUtils.semesterWeekStartOrNull(semesterStart)?.let { start ->
-                                requestDayDate(start.plusDays((currentWeek - 1L) * 7L + day - 1L))
+                WeekRow(preview, previewVisible, secondary = {
+                    DayHeader(days, timeWidthFor(viewMode), week, semesterStart, todayWeek == week,
+                        todayDow, dates, null, Modifier.testTag("preview-day-header"))
+                }) {
+                    DayHeader(
+                        visibleDays = if (viewMode == ScheduleViewMode.DAY) listOf(headerDate.dayOfWeek.value)
+                            else remember(viewMode) { visibleDaysFor(viewMode) },
+                        timeWidth = timeWidthFor(viewMode),
+                        currentWeek = if (viewMode == ScheduleViewMode.DAY) headerWeek else currentWeek,
+                        semesterStart = semesterStart,
+                        isTodayWeek = if (viewMode == ScheduleViewMode.DAY) headerWeek == todayWeek && todayWeek > 0 else isTodayWeek,
+                        todayDow = todayDow,
+                        dayStatuses = headerDayStatuses,
+                        modifier = Modifier.testTag("day-header"),
+                        onDayClick = { day ->
+                            dayOpenedFromMonth = false
+                            if (viewMode == ScheduleViewMode.DAY) {
+                                val weekStart = headerDate.minusDays((headerDate.dayOfWeek.value - 1).toLong())
+                                requestDayDate(weekStart.plusDays((day - 1).toLong()))
+                            } else {
+                                TimeUtils.semesterWeekStartOrNull(semesterStart)?.let { start ->
+                                    requestDayDate(start.plusDays((currentWeek - 1L) * 7L + day - 1L))
+                                }
                             }
+                            onFocusedDayChange(day)
+                            onViewModeChange(ScheduleViewMode.DAY)
                         }
-                        onFocusedDayChange(day)
-                        onViewModeChange(ScheduleViewMode.DAY)
-                    }
-                )
+                    )
+                }
                 HorizontalDivider(thickness = 0.75.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
             }
         }
@@ -792,9 +845,22 @@ fun CourseTableScreen(
                 viewMode == ScheduleViewMode.WEEK || viewMode == ScheduleViewMode.WORK_WEEK,
                 saver = ScrollState.Saver
             ) { ScrollState(0) }
-            AnimatedContent(
-                targetState = viewMode,
-                modifier = Modifier.fillMaxWidth().weight(1f),
+            WeekRow(preview, previewVisible, Modifier.weight(1f), secondary = {
+                if (!previewVisible) return@WeekRow
+                Column(Modifier.fillMaxSize().testTag("preview-scroll").verticalScroll(requireNotNull(previewScroll))) {
+                    TableGrid(
+                        entries, colorMap, days, timeWidthFor(viewMode), cellHeightFor(viewMode), week,
+                        onCourseClick = { onWeekCourseClick(it, week) }, onEmptyCellClick = { _, _ -> },
+                        periodTimes = periodTimes, dark = dark, todayWeek = todayWeek, todayDow = todayDow,
+                        viewMode = viewMode, hasCustomBackground = customBackground != null,
+                        weekCardCompactInfo = weekCardCompactInfo, hideTimeSlots = hideTimeSlots,
+                        useHero = false, preview = true
+                    )
+                }
+            }) {
+                AnimatedContent(
+                    targetState = viewMode,
+                    modifier = Modifier.fillMaxSize(),
                 transitionSpec = {
                     (fadeIn(Motion.eased(180)) + scaleIn(Motion.interactive(), 0.985f)) togetherWith
                         fadeOut(Motion.exitEased(110))
@@ -955,10 +1021,11 @@ fun CourseTableScreen(
                         weekLabels = weekLabels
                     )
                 }
+                }
             }
         }
+            }
         }
-    }
     }
 }
 

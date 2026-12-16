@@ -1,4 +1,4 @@
-# JaySay 课程表 v3.4.40
+# JaySay 课程表 v3.4.41
 
 一款本地优先的 Android 课程表应用，支持 Excel/文本导入、多课表管理、日程列表、课程提醒、桌面小组件、日历导出、加密备份和历史恢复。
 
@@ -65,7 +65,7 @@ Windows 中文路径下不要通过 `org.gradle.jvmargs` 强制覆盖整个 Grad
 - Android 系统云备份和设备迁移均排除应用数据；换机请使用应用内“导出完整备份”。
 - 请勿在 Issue、日志或提交中上传真实课表、完整备份、签名密钥或本机路径。
 
-当前版本：`3.4.40`（versionCode 160）；新增大屏平行视界式双栏（本周 + 下周预览、右侧详情/设置与分屏自适应保活）及五天／七天周视图长按拖动改课（复用现有范围、冲突确认与撤销链路）。历史版本见 [GitHub Releases](https://github.com/JAYSAYlil/JaySayCourseTable/releases)。
+当前版本：`3.4.41`（versionCode 161）；优化大屏平行视界双周网格为逐行配对一体化排版，实现左右顶栏、周次胶囊、进度标尺、星期表头与节次横线严丝合缝对齐并贯通自定义壁纸背景。历史版本见 [GitHub Releases](https://github.com/JAYSAYlil/JaySayCourseTable/releases)。
 
 ## 自动化测试策略
 
@@ -76,7 +76,7 @@ Windows 中文路径下不要通过 `org.gradle.jvmargs` 强制覆盖整个 Grad
 
 ## 下载
 
-v3.4.40 签名 APK、版本说明和 SHA-256 校验值请从 [GitHub Release v3.4.40](https://github.com/JAYSAYlil/JaySayCourseTable/releases/tag/v3.4.40) 获取。
+v3.4.41 签名 APK、版本说明和 SHA-256 校验值请从 [GitHub Release v3.4.41](https://github.com/JAYSAYlil/JaySayCourseTable/releases/tag/v3.4.41) 获取。
 
 版本变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 后续维护、数据格式和发布检查见 [docs/MAINTENANCE.md](docs/MAINTENANCE.md)。

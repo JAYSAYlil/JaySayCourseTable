@@ -38,6 +38,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
@@ -94,6 +95,7 @@ import com.jaysay.coursetable.ui.components.EncryptedExportPasswordDialog
 import com.jaysay.coursetable.ui.components.EncryptedImportPasswordDialog
 import com.jaysay.coursetable.ui.components.PasteImportDialog
 import com.jaysay.coursetable.ui.components.PendingConflictChange
+import com.jaysay.coursetable.ui.components.CustomBackgroundImage
 import com.jaysay.coursetable.ui.components.rememberCustomBackground
 import com.jaysay.coursetable.data.repository.TableData
 import kotlinx.coroutines.Dispatchers
@@ -687,6 +689,18 @@ class MainActivity : ComponentActivity() {
                     val sideInsets = with(density) { (safe.getLeft(this, direction) + safe.getRight(this, direction)).toDp() }
                     val layout = scheduleLayout((maxWidth - sideInsets).value, density.fontScale, state.preferences.hideTimeSlots, activeTable.viewMode)
                     val parallel = layout.mode != PaneMode.SINGLE
+                    val darkBackground = MaterialTheme.colorScheme.background.luminance() < 0.4f
+                    if (parallel && customBackground != null) {
+                        CustomBackgroundImage(customBackground)
+                        if (state.preferences.customBackgroundOverlayEnabled) {
+                            Box(
+                                Modifier.fillMaxSize().background(
+                                    if (darkBackground) Color.Black.copy(alpha = 0.48f)
+                                    else Color.White.copy(alpha = 0.42f)
+                                )
+                            )
+                        }
+                    }
                     LaunchedEffect(parallel, currentScreenOrdinal) {
                         if (parallel) HeroRegistry.discardFlight()
                         else if (currentScreen() != Screen.COURSE_DETAIL) HeroRegistry.onLeaveDetail()
@@ -698,9 +712,10 @@ class MainActivity : ComponentActivity() {
                     val next = previewWeek(state.currentWeek, activeTable.totalWeeks)
                     val gridScroll = key(state.activeTableIndex, next) { rememberScrollState() }
                     val listScroll = key(state.activeTableIndex, next) { rememberScrollState() }
+                    val dualGrid = layout.mode == PaneMode.GRIDS && next != null && state.courses.isNotEmpty()
                     AnimatedVisibility(
                         visible = parallel || currentScreen() == Screen.MAIN,
-                        modifier = Modifier.width(leftWidth).fillMaxHeight().then(homeInsets),
+                        modifier = if (dualGrid) Modifier.fillMaxSize() else Modifier.width(leftWidth).fillMaxHeight().then(homeInsets),
                         enter = fadeIn(Motion.eased(160)), exit = fadeOut(Motion.exitEased(130))
                     ) {
                         screenStateHolder.SaveableStateProvider("home") {
@@ -761,11 +776,17 @@ class MainActivity : ComponentActivity() {
                                 onFocusedDayChange = { scheduleFocusedDay = it.coerceIn(1, 7) },
                                 onAgendaClick = { currentScreenOrdinal = Screen.AGENDA.ordinal },
                                 readOnlyMessage = state.persistentDataError,
-                                onRecoveryClick = { currentScreenOrdinal = Screen.SETTINGS.ordinal }
+                                onRecoveryClick = { currentScreenOrdinal = Screen.SETTINGS.ordinal },
+                                renderBackground = !parallel,
+                                previewScroll = gridScroll.takeIf { dualGrid },
+                                previewVisible = currentScreen() == Screen.MAIN
                             )
                         }
                     }
-                    if (parallel) VerticalDivider(Modifier.padding(start = leftWidth))
+                    if (parallel) VerticalDivider(
+                        modifier = Modifier.padding(start = leftWidth),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                    )
                     AnimatedContent(
                         targetState = currentScreen(),
                         modifier = Modifier.fillMaxSize().padding(start = if (parallel) leftWidth + 1.dp else 0.dp)
@@ -1027,11 +1048,16 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
 
-                            Screen.MAIN -> if (parallel) {
-                                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                                    NextWeekPane(activeTable, next, layout.mode == PaneMode.GRIDS,
-                                        state.preferences.hideTimeSlots, if (layout.mode == PaneMode.GRIDS) gridScroll else listScroll,
-                                        customBackgroundActive) { course, week ->
+                            Screen.MAIN -> if (parallel && !dualGrid) {
+                                Surface(
+                                    Modifier.fillMaxSize(),
+                                    color = if (customBackgroundActive) Color.Transparent else MaterialTheme.colorScheme.background
+                                ) {
+                                    NextWeekPane(
+                                        table = activeTable,
+                                        week = next,
+                                        scroll = listScroll
+                                    ) { course, week ->
                                         openCourseDetail(course, Screen.MAIN, week)
                                     }
                                 }
