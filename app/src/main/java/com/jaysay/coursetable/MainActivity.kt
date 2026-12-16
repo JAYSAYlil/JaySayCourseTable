@@ -37,10 +37,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import com.jaysay.coursetable.util.TimeUtils
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.animation.AnimatedVisibility
+import com.jaysay.coursetable.ui.screen.NextWeekPane
+import com.jaysay.coursetable.util.rememberToday
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,6 +73,7 @@ import com.jaysay.coursetable.data.transfer.ImportExportCoordinator
 import com.jaysay.coursetable.ui.screen.CourseDetailScreen
 import com.jaysay.coursetable.ui.screen.CourseEditDialog
 import com.jaysay.coursetable.ui.screen.CourseEditScope
+import com.jaysay.coursetable.ui.screen.MoveScopeDialog
 import com.jaysay.coursetable.ui.screen.CourseTableScreen
 import com.jaysay.coursetable.ui.screen.AgendaScreen
 import com.jaysay.coursetable.ui.screen.AiExcelConvertScreen
@@ -201,7 +210,13 @@ class MainActivity : ComponentActivity() {
             showToast = { message -> Toast.makeText(this, message, Toast.LENGTH_LONG).show() }
         )
 
-        setContent {
+        setContent { AppContent() }
+    }
+
+    @Composable
+    internal fun AppContent() {
+        Box(Modifier.fillMaxSize()) {
+            val today = rememberToday().value
             // 屏幕位置持久化，Activity 重建（旋转/进程回收）后不会跳回主界面。
             var currentScreenOrdinal by rememberSaveable { mutableIntStateOf(Screen.MAIN.ordinal) }
             var aiImportOrigin by rememberSaveable { mutableStateOf(false) }
@@ -229,14 +244,19 @@ class MainActivity : ComponentActivity() {
             var addCoursePresetPeriod by rememberSaveable { mutableIntStateOf(0) }
             // 详情删除确认同理只持久化 seriesKey，课程对象在数据就绪后按系列还原。
             var pendingDeleteSeriesKey by rememberSaveable { mutableStateOf<String?>(null) }
-            var pendingConflictChange by remember { mutableStateOf<PendingConflictChange?>(null) }
+            val state = model.state
+            val changeContext = remember(state.activeTableIndex, state.activeTable, state.currentWeek, state.isReadOnly) { Any() }
+            var pendingConflictChange by remember(changeContext) { mutableStateOf<PendingConflictChange?>(null) }
+            var pendingMove by remember(changeContext) { mutableStateOf<Course?>(null) }
             var showPasteImportDialog by rememberSaveable { mutableStateOf(false) }
             var showEncryptedExportDialog by rememberSaveable { mutableStateOf(false) }
-            var scheduleFocusedDay by rememberSaveable { mutableIntStateOf(LocalDate.now().dayOfWeek.value) }
+            var scheduleFocusedDay by rememberSaveable { mutableIntStateOf(today.dayOfWeek.value) }
+            var makeupId by rememberSaveable { mutableStateOf<String?>(null) }
+            var makeupDay by rememberSaveable { mutableIntStateOf(0) }
+            val editing = showEditDialog || showAddDialog || pendingConflictChange != null || pendingMove != null
             val snackbarHostState = remember { SnackbarHostState() }
             val coroutineScope = rememberCoroutineScope()
             val screenStateHolder = rememberSaveableStateHolder()
-            val state = model.state
             val customBackground = rememberCustomBackground(state.preferences.customBackgroundRevision)
             val customBackgroundActive = customBackground != null
 
@@ -258,6 +278,7 @@ class MainActivity : ComponentActivity() {
                     ?.takeIf { it == Screen.MAIN || it == Screen.SETTINGS }
                     ?: Screen.SETTINGS
                 val closeCourseDetail: () -> Unit = {
+                    makeupId = null
                     selectedCourse = null
                     selectedCourseSeriesKey = null
                     selectedCourseOccurrenceKey = null
@@ -268,16 +289,16 @@ class MainActivity : ComponentActivity() {
                     selectedCourse = course
                     selectedCourseSeriesKey = course.seriesKey
                     selectedCourseOccurrenceKey = course.uniqueKey
-                    selectedCourseOccurrenceWeek = occurrenceWeek ?: 0
+                    selectedCourseOccurrenceWeek = occurrenceWeek ?: state.currentWeek.takeIf { it in course.weeks }
+                        ?: course.weeks.firstOrNull() ?: state.currentWeek
+                    val date = TimeUtils.semesterDateOrNull(state.activeTable.semesterStart, selectedCourseOccurrenceWeek, course.dayOfWeek)
+                    makeupId = if (state.courses.any { it === course }) null else state.activeTable.dateExceptions
+                        .firstOrNull { it.date == date?.toString() && it.makeupCourse?.copy(dayOfWeek = course.dayOfWeek) == course }?.id
+                    makeupDay = course.dayOfWeek
                     detailOriginOrdinal = origin.ordinal
                     currentScreenOrdinal = Screen.COURSE_DETAIL.ordinal
                 }
-                // 一次课真正生效的周：优先当前周；从日程列表等入口进入时用该记录自身的周兜底。
-                fun occurrenceWeek(course: Course?): Int = when {
-                    course == null -> state.currentWeek
-                    state.currentWeek in course.weeks -> state.currentWeek
-                    else -> course.weeks.firstOrNull() ?: state.currentWeek
-                }
+                val canModify = makeupId == null && state.persistentDataError == null
 
                 // 数据就绪后按“系列 + 具体记录”还原/刷新详情；课程已不存在则回到真实来源页。
                 // 一个系列可能有多条记录（“仅当前周”编辑会拆周），必须优先命中当初点中的那一条。
@@ -286,15 +307,18 @@ class MainActivity : ComponentActivity() {
                     state.courses,
                     selectedCourseSeriesKey,
                     selectedCourseOccurrenceKey,
+                    selectedCourseOccurrenceWeek,
+                    state.activeTable.dateExceptions,
                     currentScreenOrdinal
                 ) {
                     if (state.isLoading) return@LaunchedEffect
+                    if (currentScreen() != Screen.COURSE_DETAIL) return@LaunchedEffect
                     val seriesKey = selectedCourseSeriesKey
                     if (seriesKey != null) {
-                        val records = state.courses.filter { it.seriesKey == seriesKey }
-                        val resolved = records.firstOrNull { it.uniqueKey == selectedCourseOccurrenceKey }
-                            ?: records.firstOrNull { state.currentWeek in it.weeks }
-                            ?: records.firstOrNull()
+                        val resolved = if (makeupId != null) {
+                            state.activeTable.dateExceptions.firstOrNull { it.id == makeupId }
+                                ?.makeupCourse?.copy(dayOfWeek = makeupDay)
+                        } else state.courses.occurrence(seriesKey, selectedCourseOccurrenceKey, selectedCourseOccurrenceWeek)
                         selectedCourse = resolved
                         if (resolved == null) closeCourseDetail() else selectedCourseOccurrenceKey = resolved.uniqueKey
                     } else if (currentScreen() == Screen.COURSE_DETAIL) {
@@ -304,11 +328,7 @@ class MainActivity : ComponentActivity() {
 
                 val editTarget = if (showEditDialog) {
                     editingSeriesKey?.let { key ->
-                        val records = state.courses.filter { it.seriesKey == key }
-                        records.firstOrNull { it.uniqueKey == editingOccurrenceKey }
-                            ?: records.firstOrNull { editingAnchorWeek in it.weeks }
-                            ?: records.firstOrNull { state.currentWeek in it.weeks }
-                            ?: records.firstOrNull()
+                        state.courses.occurrence(key, editingOccurrenceKey, editingAnchorWeek)
                     }
                 } else null
 
@@ -320,7 +340,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                LaunchedEffect(state.isLoading, state.activeTableIndex, requestedCourseSeries.value) {
+                LaunchedEffect(state.isLoading, state.activeTableIndex, requestedCourseSeries.value, editing) {
+                    if (editing) return@LaunchedEffect
                     val requestedSeries = requestedCourseSeries.value ?: return@LaunchedEffect
                     if (state.isLoading) return@LaunchedEffect
                     val targetTable = requestedTableIndex.intValue
@@ -375,7 +396,8 @@ class MainActivity : ComponentActivity() {
                 }
 
                 // 提醒暂停状态与权限检查涉及 SharedPreferences 读取，按触发时机缓存而非每次重组都读盘。
-                val reminderPauseStatus = remember(                    reminderStatusTick.intValue,
+                val reminderPauseStatus = remember(
+                    today, reminderStatusTick.intValue,
                     state.activeTableIndex,
                     state.currentWeek
                 ) {
@@ -383,7 +405,7 @@ class MainActivity : ComponentActivity() {
                         this@MainActivity,
                         state.activeTableIndex,
                         state.currentWeek,
-                        LocalDate.now()
+                        today
                     )
                 }
                 val reminderBlockers = if (state.preferences.reminderEnabled) {
@@ -397,7 +419,8 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val stagedImport = model.stagedCourseImport
-                LaunchedEffect(stagedImport, currentScreenOrdinal) {
+                LaunchedEffect(stagedImport, currentScreenOrdinal, editing) {
+                    if (editing) return@LaunchedEffect
                     if (stagedImport != null) {
                         currentScreenOrdinal = Screen.IMPORT_CONFIRM.ordinal
                     } else if (currentScreen() == Screen.IMPORT_CONFIRM) {
@@ -422,7 +445,7 @@ class MainActivity : ComponentActivity() {
                             ?.let { currentScreenOrdinal = it.ordinal }
                     }
                 }
-                BackHandler(enabled = currentScreen().backDestination(detailOrigin(), calendarOrigin()) != null) {
+                BackHandler(enabled = !editing && currentScreen().backDestination(detailOrigin(), calendarOrigin()) != null) {
                     navigateBack()
                 }
                 val runAfterConflictCheck: (Course, List<Course>, () -> Unit) -> Unit =
@@ -435,11 +458,11 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 val locateToday: () -> Unit = {
-                    scheduleFocusedDay = LocalDate.now().dayOfWeek.value
+                    scheduleFocusedDay = today.dayOfWeek.value
                     model.locateToday()
                 }
-                LaunchedEffect(state.isLoading, requestedShortcutAction.value) {
-                    if (state.isLoading) return@LaunchedEffect
+                LaunchedEffect(state.isLoading, requestedShortcutAction.value, editing) {
+                    if (state.isLoading || editing) return@LaunchedEffect
                     when (requestedShortcutAction.value) {
                         AppShortcuts.ACTION_TODAY -> {
                             AppShortcuts.reportUsed(this@MainActivity, AppShortcuts.ACTION_TODAY)
@@ -449,7 +472,7 @@ class MainActivity : ComponentActivity() {
                         AppShortcuts.ACTION_ADD_COURSE -> {
                             AppShortcuts.reportUsed(this@MainActivity, AppShortcuts.ACTION_ADD_COURSE)
                             currentScreenOrdinal = Screen.MAIN.ordinal
-                            addCoursePresetDay = LocalDate.now().dayOfWeek.value
+                            addCoursePresetDay = today.dayOfWeek.value
                             addCoursePresetPeriod = 0
                             showAddDialog = true
                         }
@@ -468,14 +491,14 @@ class MainActivity : ComponentActivity() {
                 pendingDeleteSeriesKey?.let { deletingKey ->
                     // 拆周后的系列有多条记录：删除必须以详情页正在显示的那一条为准。
                     val deleting = selectedCourse?.takeIf { it.seriesKey == deletingKey }
-                        ?: state.courses.firstOrNull { it.seriesKey == deletingKey }
+                        ?: state.courses.occurrence(deletingKey, selectedCourseOccurrenceKey, selectedCourseOccurrenceWeek)
                     deleting?.let {
                     DetailDeleteConfirmDialog(
                         courseName = deleting.courseName,
-                        week = occurrenceWeek(deleting),
+                        week = selectedCourseOccurrenceWeek,
                         onConfirm = {
                             val previous = state.courses
-                            val week = occurrenceWeek(deleting)
+                            val week = selectedCourseOccurrenceWeek
                             val seriesKey = deleting.seriesKey
                             val after = CourseSeriesOperations.deleteWeek(previous, seriesKey, week)
                             pendingDeleteSeriesKey = null
@@ -534,62 +557,50 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
+                fun submitChange(edited: Course, week: Int, scope: CourseEditScope, fromEditor: Boolean) {
+                    val previous = state.courses
+                    val change = CourseChange(previous, week, edited, scope)
+                    runAfterConflictCheck(change.candidate, change.comparison) {
+                        val current = model.state
+                        if (!current.isReadOnly && current.activeTableIndex == state.activeTableIndex &&
+                            current.activeTable == activeTable && current.currentWeek == state.currentWeek) {
+                            val saved = change.candidate
+                            model.updateCourses({ courses ->
+                                check(courses == previous) { getString(R.string.course_move_stale) }
+                                change.applyTo(courses)
+                            }, onComplete = {
+                                if (fromEditor || selectedCourseSeriesKey == saved.seriesKey && selectedCourseOccurrenceWeek in saved.weeks) {
+                                    if (fromEditor) selectedCourseOccurrenceWeek = change.week.takeIf { it in saved.weeks }
+                                        ?: saved.weeks.firstOrNull() ?: change.week
+                                    selectedCourseOccurrenceKey = saved.uniqueKey
+                                }
+                                showEditDialog = false
+                                editingSeriesKey = null
+                                offerUndo(CourseSeriesUndo.capture(previous, model.state.courses, saved.seriesKey),
+                                    getString(R.string.main_snackbar_course_updated, saved.courseName))
+                            }, onError = ::showSaveError)
+                        }
+                    }
+                }
+
+                pendingMove?.let { moved ->
+                    MoveScopeDialog(moved, state.currentWeek, onDismiss = { pendingMove = null }) { scope ->
+                        pendingMove = null
+                        submitChange(moved, state.currentWeek, scope, false)
+                    }
+                }
+
                 if (showEditDialog && editTarget != null) {
                     val selected = editTarget
                     val oldSeriesKey = selected.seriesKey
-                    val editorCourse = selected.copy(
-                        weeks = state.courses.filter { it.seriesKey == oldSeriesKey }
-                            .flatMap(Course::weeks).distinct().sorted(),
-                        seriesId = oldSeriesKey
-                    )
+                    val editorCourse = selected.forSeriesEdit(state.courses)
                     CourseEditDialog(course = editorCourse, totalWeeks = activeTable.totalWeeks,
-                        currentWeek = state.currentWeek, maxPeriods = activeTable.periods.size,
+                        currentWeek = editingAnchorWeek, maxPeriods = activeTable.periods.size,
                         onSave = { updated, scope ->
-                            // 作用周：从日程列表进入编辑时，当前周可能不在这门课的周次里。
-                            val week = if (editingAnchorWeek > 0) editingAnchorWeek else state.currentWeek
-                            val candidate = updated.copy(seriesId = oldSeriesKey)
-                            // 编辑器里“周次”这一项的原始值：用来判断用户是否真的改过周次。
-                            val existingSeriesWeeks = state.courses.filter { it.seriesKey == oldSeriesKey }
-                                .flatMap(Course::weeks).toSet()
-                            val comparisonCourses = if (scope == CourseEditScope.ALL_WEEKS) {
-                                state.courses.filter { it.seriesKey != oldSeriesKey }
-                            } else {
-                                state.courses.mapNotNull { course ->
-                                    if (course.seriesKey == oldSeriesKey) course.withoutWeeks(setOf(week)) else course
-                                }
-                            }
-                            val saveAction = {
-                                model.updateCourses({ courses ->
-                                    when (scope) {
-                                        CourseEditScope.ALL_WEEKS ->
-                                            CourseSeriesOperations.replaceAll(courses, oldSeriesKey, candidate)
-                                        CourseEditScope.FROM_CURRENT_WEEK ->
-                                            CourseSeriesOperations.replaceFromWeekOnward(
-                                                courses, oldSeriesKey, week, candidate, updated.weeks.toSet()
-                                            )
-                                        else ->
-                                        // 仅这一次课：周次没动就只改 [week] 这一周；用户改了周次就把这一次课
-                                        // 整体移到所选周次（位移），其他周次不受影响，也不会把课程改没。
-                                            CourseSeriesOperations.replaceCurrentWeekInstance(
-                                                courses, oldSeriesKey, week, candidate,
-                                                updated.weeks.toSet(), existingSeriesWeeks
-                                            )
-                                    }
-                                }, onComplete = {
-                                    showEditDialog = false; editingSeriesKey = null
-                                }, onError = ::showSaveError)
-                            }
-                            // 冲突检测只看这次真正生效的范围：仅当前周时就是这一周。
-                            val conflictCandidate = when (scope) {
-                                CourseEditScope.ALL_WEEKS -> candidate
-                                CourseEditScope.FROM_CURRENT_WEEK ->
-                                    candidate.copy(weeks = updated.weeks.filter { it >= week })
-                                else -> candidate.copy(weeks = listOf(week))
-                            }
-                            runAfterConflictCheck(conflictCandidate, comparisonCourses, saveAction)
+                            submitChange(updated.copy(seriesId = oldSeriesKey), editingAnchorWeek, scope, true)
                         },
                         onDelete = { scope ->
-                            val week = if (editingAnchorWeek > 0) editingAnchorWeek else state.currentWeek
+                            val week = editingAnchorWeek
                             val deletedName = selected.courseName
                             val previous = state.courses
                             // 删除必须和保存用同一个范围：只删这一周／本周及以后／整门课程全部周次。
@@ -668,20 +679,97 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                // 离开课程详情页时发起 Hero 反向飞行（无配对快照则无动作），并重置头部测量。
-                LaunchedEffect(currentScreenOrdinal) {
-                    if (currentScreen() != Screen.COURSE_DETAIL) {
-                        HeroRegistry.onLeaveDetail()
+                BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+                    .then(if (editing) Modifier.clearAndSetSemantics {} else Modifier)) {
+                    val density = LocalDensity.current
+                    val safe = WindowInsets.safeDrawing
+                    val direction = LocalLayoutDirection.current
+                    val sideInsets = with(density) { (safe.getLeft(this, direction) + safe.getRight(this, direction)).toDp() }
+                    val layout = scheduleLayout((maxWidth - sideInsets).value, density.fontScale, state.preferences.hideTimeSlots, activeTable.viewMode)
+                    val parallel = layout.mode != PaneMode.SINGLE
+                    LaunchedEffect(parallel, currentScreenOrdinal) {
+                        if (parallel) HeroRegistry.discardFlight()
+                        else if (currentScreen() != Screen.COURSE_DETAIL) HeroRegistry.onLeaveDetail()
                     }
-                }
-
-                Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                    val startInset = safe.asPaddingValues().calculateStartPadding(direction)
+                    val leftWidth = if (parallel) layout.leftWidth.dp + startInset else maxWidth
+                    val homeInsets = if (parallel) Modifier.consumeWindowInsets(safe.only(WindowInsetsSides.End)) else Modifier
+                    val paneInsets = if (parallel) Modifier.consumeWindowInsets(safe.only(WindowInsetsSides.Start)) else Modifier
+                    val next = previewWeek(state.currentWeek, activeTable.totalWeeks)
+                    val gridScroll = key(state.activeTableIndex, next) { rememberScrollState() }
+                    val listScroll = key(state.activeTableIndex, next) { rememberScrollState() }
+                    AnimatedVisibility(
+                        visible = parallel || currentScreen() == Screen.MAIN,
+                        modifier = Modifier.width(leftWidth).fillMaxHeight().then(homeInsets),
+                        enter = fadeIn(Motion.eased(160)), exit = fadeOut(Motion.exitEased(130))
+                    ) {
+                        screenStateHolder.SaveableStateProvider("home") {
+                            CourseTableScreen(
+                                courses = state.courses,
+                                currentWeek = state.currentWeek,
+                                tableName = activeTable.name,
+                                onImportClick = {
+                                    importLauncher.launch(
+                                        arrayOf(
+                                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                            "application/vnd.ms-excel",
+                                            "application/octet-stream"
+                                        )
+                                    )
+                                },
+                                onCourseClick = { openCourseDetail(it, Screen.MAIN, null) },
+                                onWeekCourseClick = { course, week -> openCourseDetail(course, Screen.MAIN, week) },
+                                moveContext = remember(changeContext, constraints, density, direction) { Any() },
+                                onCourseMove = { course ->
+                                    val moved = course.forSeriesEdit(state.courses)
+                                    if (!state.isReadOnly && state.currentWeek in moved.weeks) {
+                                        if (moved.weeks.size > 1) pendingMove = moved
+                                        else submitChange(moved, state.currentWeek, CourseEditScope.CURRENT_WEEK, false)
+                                    }
+                                },
+                                parallel = parallel,
+                                selectedWeek = selectedCourseOccurrenceWeek,
+                                selectedKey = selectedCourseOccurrenceKey.takeIf { currentScreen() == Screen.COURSE_DETAIL },
+                                onWeekChange = model::setWeek,
+                                onSettingsClick = { currentScreenOrdinal = Screen.SETTINGS.ordinal },
+                                onCalendarContextClick = {
+                                    calendarOriginOrdinal = Screen.MAIN.ordinal
+                                    currentScreenOrdinal = Screen.CALENDAR.ordinal
+                                },
+                                onTableMenuClick = { currentScreenOrdinal = Screen.TABLE_MANAGE.ordinal },
+                                onAddCourseClick = { addCoursePresetDay = 0; addCoursePresetPeriod = 0; showAddDialog = true },
+                                onAddCourseAt = { day, period ->
+                                    addCoursePresetDay = day
+                                    addCoursePresetPeriod = period
+                                    showAddDialog = true
+                                },
+                                onLocateToday = { locateToday(); currentScreenOrdinal = Screen.MAIN.ordinal },
+                                periodTimes = activeTable.periods,
+                                semesterStart = activeTable.semesterStart,
+                                totalWeeks = activeTable.totalWeeks,
+                                excludedWeeks = activeTable.excludedWeeks,
+                                dateExceptions = activeTable.dateExceptions,
+                                weekLabels = activeTable.weekLabels,
+                                customBackground = customBackground,
+                                customBackgroundOverlayEnabled = state.preferences.customBackgroundOverlayEnabled,
+                                // 课程卡片信息层级固定，移除重复的“精简卡片”开关。
+                                weekCardCompactInfo = false,
+                                hideTimeSlots = state.preferences.hideTimeSlots,
+                                viewMode = activeTable.viewMode,
+                                onViewModeChange = { model.setScheduleViewMode(it, ::showSaveError) },
+                                focusedDay = scheduleFocusedDay,
+                                onFocusedDayChange = { scheduleFocusedDay = it.coerceIn(1, 7) },
+                                onAgendaClick = { currentScreenOrdinal = Screen.AGENDA.ordinal },
+                                readOnlyMessage = state.persistentDataError,
+                                onRecoveryClick = { currentScreenOrdinal = Screen.SETTINGS.ordinal }
+                            )
+                        }
+                    }
+                    if (parallel) VerticalDivider(Modifier.padding(start = leftWidth))
                     AnimatedContent(
                         targetState = currentScreen(),
-                        modifier = Modifier.fillMaxSize().background(
-                            if (customBackgroundActive && currentScreen() == Screen.MAIN) Color.Transparent
-                            else MaterialTheme.colorScheme.background
-                        ),
+                        modifier = Modifier.fillMaxSize().padding(start = if (parallel) leftWidth + 1.dp else 0.dp)
+                            .then(paneInsets).clipToBounds(),
                         transitionSpec = {
                             when (resolveNavTransition(initialState, targetState)) {
                                 NavTransitionDirection.HERO_ENTER ->
@@ -709,6 +797,7 @@ class MainActivity : ComponentActivity() {
                         label = "screen"
                     ) { screen ->
                         screenStateHolder.SaveableStateProvider(screen.name) {
+                        Box(Modifier.fillMaxSize().testTag("page-${screen.name}")) {
                         when (screen) {
                             Screen.SETTINGS -> SettingsScreen(
                                 tableData = state.activeTable,
@@ -893,7 +982,11 @@ class MainActivity : ComponentActivity() {
                                     excludedWeeks = activeTable.excludedWeeks,
                                     dateExceptions = activeTable.dateExceptions,
                                     onCourseClick = { instance ->
-                                        openCourseDetail(instance.course, Screen.AGENDA, instance.week)
+                                        if (instance.week > 0) openCourseDetail(instance.course, Screen.AGENDA, instance.week)
+                                        else {
+                                            val week = TimeUtils.semesterWeekOf(activeTable.semesterStart, instance.date)
+                                            openCourseDetail(instance.course.copy(dayOfWeek = instance.date.dayOfWeek.value), Screen.AGENDA, week)
+                                        }
                                     },
                                     modifier = Modifier.padding(padding)
                                 )
@@ -921,71 +1014,33 @@ class MainActivity : ComponentActivity() {
                             Screen.COURSE_DETAIL -> selectedCourse?.let { course ->
                                 CourseDetailScreen(
                                     course = course,
+                                    occurrenceWeek = selectedCourseOccurrenceWeek.takeIf { parallel || it != state.currentWeek },
                                     allCourses = state.courses,
                                     onClose = closeCourseDetail,
-                                    onEdit = { editing ->
+                                    onEdit = if (!canModify) null else { editing ->
                                         editingSeriesKey = editing.seriesKey
                                         editingOccurrenceKey = editing.uniqueKey
                                         editingAnchorWeek = selectedCourseOccurrenceWeek
-                                            .takeIf { it in editing.weeks }
-                                            ?: occurrenceWeek(editing)
                                         showEditDialog = true
                                     },
-                                    onDelete = { pendingDeleteSeriesKey = course.seriesKey }
+                                    onDelete = if (!canModify) null else ({ pendingDeleteSeriesKey = course.seriesKey })
                                 )
                             }
 
-                            Screen.MAIN -> CourseTableScreen(
-                                        courses = state.courses,
-                                        currentWeek = state.currentWeek,
-                                        tableName = activeTable.name,
-                                        onImportClick = {
-                                            importLauncher.launch(
-                                                arrayOf(
-                                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                                    "application/vnd.ms-excel",
-                                                    "application/octet-stream"
-                                                )
-                                            )
-                                        },
-                                        onCourseClick = { openCourseDetail(it, Screen.MAIN, null) },
-                                        onWeekChange = model::setWeek,
-                                        onSettingsClick = { currentScreenOrdinal = Screen.SETTINGS.ordinal },
-                                        onCalendarContextClick = {
-                                            calendarOriginOrdinal = Screen.MAIN.ordinal
-                                            currentScreenOrdinal = Screen.CALENDAR.ordinal
-                                        },
-                                        onTableMenuClick = { currentScreenOrdinal = Screen.TABLE_MANAGE.ordinal },
-                                        onAddCourseClick = { addCoursePresetDay = 0; addCoursePresetPeriod = 0; showAddDialog = true },
-                                        onAddCourseAt = { day, period ->
-                                            addCoursePresetDay = day
-                                            addCoursePresetPeriod = period
-                                            showAddDialog = true
-                                        },
-                                        onLocateToday = locateToday,
-                                        periodTimes = activeTable.periods,
-                                        semesterStart = activeTable.semesterStart,
-                                        totalWeeks = activeTable.totalWeeks,
-                                        excludedWeeks = activeTable.excludedWeeks,
-                                        dateExceptions = activeTable.dateExceptions,
-                                        weekLabels = activeTable.weekLabels,
-                                        customBackground = customBackground,
-                                        customBackgroundOverlayEnabled = state.preferences.customBackgroundOverlayEnabled,
-                                        // 课程卡片信息层级固定，移除重复的“精简卡片”开关。
-                                        weekCardCompactInfo = false,
-                                        hideTimeSlots = state.preferences.hideTimeSlots,
-                                        viewMode = activeTable.viewMode,
-                                        onViewModeChange = { model.setScheduleViewMode(it, ::showSaveError) },
-                                        focusedDay = scheduleFocusedDay,
-                                        onFocusedDayChange = { scheduleFocusedDay = it.coerceIn(1, 7) },
-                                        onAgendaClick = { currentScreenOrdinal = Screen.AGENDA.ordinal },
-                                        readOnlyMessage = state.persistentDataError,
-                                        onRecoveryClick = { currentScreenOrdinal = Screen.SETTINGS.ordinal }
-                                    )
+                            Screen.MAIN -> if (parallel) {
+                                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                                    NextWeekPane(activeTable, next, layout.mode == PaneMode.GRIDS,
+                                        state.preferences.hideTimeSlots, if (layout.mode == PaneMode.GRIDS) gridScroll else listScroll,
+                                        customBackgroundActive) { course, week ->
+                                        openCourseDetail(course, Screen.MAIN, week)
+                                    }
+                                }
+                            }
                         }
                         }
                         }
-                    HeroOverlay()
+                        }
+                    if (!parallel) HeroOverlay()
                     SnackbarHost(
                         hostState = snackbarHostState,
                         modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp),

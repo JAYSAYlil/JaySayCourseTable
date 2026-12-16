@@ -213,7 +213,7 @@ internal fun DaySchedulePager(
                 excludedWeekSet,
                 dateExceptions,
                 date
-            ).map { it.course.copy(dayOfWeek = date.dayOfWeek.value) }
+            ).map { it.copy(course = it.course.copy(dayOfWeek = date.dayOfWeek.value)) }
         }
         Column(
             modifier = Modifier

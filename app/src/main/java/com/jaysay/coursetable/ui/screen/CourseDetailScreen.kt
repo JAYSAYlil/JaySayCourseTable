@@ -50,7 +50,8 @@ fun CourseDetailScreen(
     allCourses: List<Course> = listOf(course),
     onClose: () -> Unit,
     onEdit: ((Course) -> Unit)? = null,
-    onDelete: (() -> Unit)? = null
+    onDelete: (() -> Unit)? = null,
+    occurrenceWeek: Int? = null
 ) {
     BackHandler(onBack = onClose)
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.4f
@@ -170,6 +171,9 @@ fun CourseDetailScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        occurrenceWeek?.let { week ->
+                            InfoChip(Icons.Rounded.Schedule, stringResource(R.string.course_week_number, week))
+                        }
                         InfoChip(
                             icon = Icons.Rounded.Schedule,
                             text = stringResource(R.string.detail_schedule_chip, TimeUtils.getDayName(course.dayOfWeek), course.startPeriod, course.endPeriod)

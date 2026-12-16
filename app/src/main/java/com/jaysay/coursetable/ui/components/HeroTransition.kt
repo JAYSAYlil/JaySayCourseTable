@@ -66,6 +66,17 @@ object HeroRegistry {
     internal var lastRectVelocity: Rect = Rect.Zero
     internal var lastProgressVelocity: Float = 0f
 
+    fun discardFlight() {
+        request = null
+        lastSpec = null
+        headerBounds = null
+        lastFlightKey = null
+        lastRect = null
+        lastProgress = 0f
+        lastRectVelocity = Rect.Zero
+        lastProgressVelocity = 0f
+    }
+
     internal fun seedRect(request: HeroRequest): Rect =
         if (lastFlightKey == request.key && lastProgress > 0f && lastProgress < 1f) {
             lastRect ?: request.fromCard

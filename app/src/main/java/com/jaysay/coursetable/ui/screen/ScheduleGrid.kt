@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -52,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.jaysay.coursetable.R
 import com.jaysay.coursetable.data.model.Course
+import com.jaysay.coursetable.data.model.ResolvedDateCourse
 import com.jaysay.coursetable.data.model.ScheduleViewMode
 import com.jaysay.coursetable.data.preferences.PeriodTime
 import com.jaysay.coursetable.ui.theme.AppShapes
@@ -167,7 +169,7 @@ internal fun currentCourseProgressPosition(
 
 @Composable
 internal fun TableGrid(
-    courses: List<Course>,
+    courses: List<ResolvedDateCourse>,
     colorMap: Map<String, Color>,
     visibleDays: List<Int>,
     timeWidth: Dp,
@@ -183,8 +185,13 @@ internal fun TableGrid(
     hasCustomBackground: Boolean,
     weekCardCompactInfo: Boolean = false,
     /** 开启后左侧节次栏只显示节数，不显示上课时间（栏位随之变窄）。 */
-    hideTimeSlots: Boolean = false
+    hideTimeSlots: Boolean = false,
+    preview: Boolean = false,
+    selectedKey: String? = null,
+    useHero: Boolean = true,
+    drag: WeekDrag? = null
 ) {
+    val weekDrag = drag?.takeIf { !preview && (viewMode == ScheduleViewMode.WEEK || viewMode == ScheduleViewMode.WORK_WEEK) }
     val sections = remember(periodTimes) { buildSections(periodTimes) }
     val offsets = remember(periodTimes, cellHeight) { buildPeriodOffsets(periodTimes, cellHeight) }
     fun offsetFor(period: Int): Dp = offsets.getOrElse(period - 1) {
@@ -204,8 +211,8 @@ internal fun TableGrid(
     val isTodayVisible = currentWeek == todayWeek
     val totalHeight = remember(periodTimes, cellHeight) { cellHeight * periodTimes.size + 20.dp * sections.size }
     val byDay = remember(courses) {
-        courses.groupBy(Course::dayOfWeek).mapValues { (_, dayCourses) ->
-            dayCourses.sortedBy(Course::startPeriod)
+        courses.groupBy { it.course.dayOfWeek }.mapValues { (_, entries) ->
+            entries.sortedBy { it.course.startPeriod }
         }
     }
 
@@ -213,7 +220,10 @@ internal fun TableGrid(
         // 课程卡片实际可用宽度按列数摊分，是信息密度与字号档位的依据；
         // 替代旧版“按课程名字符总数缩小字体”的估算方式。
         val columnWidth = (maxWidth - timeWidth) / visibleDays.size.coerceAtLeast(1)
-    Row(modifier = Modifier.fillMaxWidth().background(gridBackground)) {
+    val geometry = remember(visibleDays) { GridGeometry() }
+    Row(modifier = Modifier.fillMaxWidth().background(gridBackground).onGloballyPositioned { coordinates ->
+        geometry.grid = coordinates
+    }) {
         // 在组合上下文取色，供 Canvas 绘制闭包使用（DrawScope 不能访问 @Composable 属性）。
         val gridPrimary = MaterialTheme.colorScheme.primary
         val gridOutline = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.32f)
@@ -317,12 +327,15 @@ internal fun TableGrid(
         }
         visibleDays.forEach { day ->
             key(day) {
-                val dayCourses = byDay[day].orEmpty()
+                val entries = byDay[day].orEmpty()
+                val dayCourses = remember(entries) { entries.map { it.course } }
                 val isTodayColumn = isTodayVisible && day == todayDow
                 val occupiedPeriods = remember(dayCourses) {
                     dayCourses.flatMap { it.startPeriod..it.endPeriod }.toSet()
                 }
-                Box(modifier = Modifier.weight(1f).height(totalHeight)) {
+                Box(modifier = Modifier.weight(1f).height(totalHeight).onGloballyPositioned {
+                    geometry.recordColumn(day, it)
+                }) {
                     // 背景高亮、分区标题条、网格线与当前时间线一次绘制，
                     // 避免为每个节次格创建组合节点；时间线只重绘不重组。
                     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -356,7 +369,7 @@ internal fun TableGrid(
                     // 确保 TalkBack 用户能定位到具体星期和节次，而不是只能读到整列。
                     for (index in periodTimes.indices) {
                         val period = index + 1
-                        if (period !in occupiedPeriods) {
+                        if (!preview && period !in occupiedPeriods) {
                             val emptyCellDescription = stringResource(
                                 R.string.course_empty_cell_desc,
                                 TimeUtils.getDayName(day),
@@ -373,7 +386,8 @@ internal fun TableGrid(
                         }
                     }
 
-                    dayCourses.forEach { course ->
+                    entries.forEach { entry ->
+                        val course = entry.course
                         val start = course.startPeriod.coerceIn(1, periodTimes.size.coerceAtLeast(1))
                         val end = course.endPeriod.coerceIn(start, periodTimes.size.coerceAtLeast(start))
                         val y = offsetFor(start)
@@ -385,6 +399,7 @@ internal fun TableGrid(
                         val endMinute = periodTimes.getOrNull(end - 1)?.end?.let(TimeUtils::parseMinuteOfDay)
                         CourseCard(
                             course = course,
+                            dragModifier = weekDrag?.run { Modifier.cardInput(entry, offsets, cellHeight, geometry) } ?: Modifier,
                             modifier = Modifier.fillMaxWidth().height(bottom - y).offset(y = y).padding(1.dp),
                             background = cardColor,
                             isCurrentProvider = {
@@ -399,7 +414,12 @@ internal fun TableGrid(
                             columnWidth = columnWidth,
                             compactInfo = weekCardCompactInfo,
                             timeRange = listOfNotNull(periodTimes.getOrNull(start - 1)?.start, periodTimes.getOrNull(end - 1)?.end).joinToString("–"),
-                            onClick = { onCourseClick(course) }
+                            preview = preview,
+                            selected = selectedKey == course.uniqueKey,
+                            useHero = useHero && !preview,
+                            onClick = {
+                                if (weekDrag?.shouldSuppressClick() != true) onCourseClick(course)
+                            }
                         )
                     }
 
@@ -419,6 +439,7 @@ internal fun TableGrid(
             }
         }
     }
+        weekDrag?.Overlay()
     }
 }
 
@@ -467,6 +488,7 @@ private fun CurrentTimeLineOverlay(
 private fun CourseCard(
     course: Course,
     modifier: Modifier,
+    dragModifier: Modifier,
     background: Color,
     isCurrentProvider: () -> Boolean,
     viewMode: ScheduleViewMode,
@@ -475,6 +497,9 @@ private fun CourseCard(
     columnWidth: Dp,
     compactInfo: Boolean,
     timeRange: String,
+    preview: Boolean,
+    selected: Boolean,
+    useHero: Boolean,
     onClick: () -> Unit
 ) {
     // 在卡片作用域内读取分钟状态：只有状态发生变化的卡片才随分钟刷新重组。
@@ -581,8 +606,10 @@ private fun CourseCard(
     val rootView = LocalView.current
     Box(
         modifier = modifier
-            .testTag("course-card-${course.dayOfWeek}-${course.startPeriod}")
+            .testTag((if (preview) "preview-" else "") + "course-card-${course.dayOfWeek}-${course.startPeriod}")
+            .semantics { this.selected = selected }
             .onGloballyPositioned { coords ->
+                if (!useHero) return@onGloballyPositioned
                 val rect = coords.boundsInRoot()
                 // 只记录视口内的卡片：Pager 相邻周页的同 series 卡片位于屏外，不能覆盖可见位置。
                 val visible = rect.left < rootView.width && rect.right > 0f &&
@@ -606,14 +633,15 @@ private fun CourseCard(
             .clip(shape)
             .background(cardFill, shape)
             .border(
-                if (isCurrent) 1.6.dp else 0.75.dp,
-                borderColor,
+                if (selected) 3.dp else if (isCurrent) 1.6.dp else 0.75.dp,
+                if (selected) MaterialTheme.colorScheme.primary else borderColor,
                 shape
             )
             .clickable(interactionSource = cardInteraction, indication = null) {
-                HeroRegistry.beginForward(course.seriesKey)
+                if (useHero) HeroRegistry.beginForward(course.seriesKey)
                 onClick()
             }
+            .then(dragModifier)
             .semantics { contentDescription = description }
             .padding(contentPadding),
         contentAlignment = Alignment.TopStart
