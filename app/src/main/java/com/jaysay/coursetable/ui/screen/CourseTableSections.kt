@@ -230,7 +230,7 @@ internal fun DayHeader(
     isTodayWeek: Boolean,
     todayDow: Int,
     dayStatuses: Map<Int, AcademicCalendarDayStatus>,
-    onDayClick: (Int) -> Unit
+    onDayClick: ((Int) -> Unit)?
 ) {
     Row(modifier = Modifier.fillMaxWidth().height(48.dp)) {
         Box(modifier = Modifier.width(timeWidth).fillMaxHeight(), contentAlignment = Alignment.Center) {
@@ -264,8 +264,8 @@ internal fun DayHeader(
                 Box(
                     modifier = Modifier.weight(1f).fillMaxHeight()
                         .background(if (isToday) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f) else Color.Transparent)
-                        .pressScale(headerInteraction, 0.98f)
-                        .clickable(interactionSource = headerInteraction, indication = null) { onDayClick(day) }
+                        .then(if (onDayClick == null) Modifier else Modifier.pressScale(headerInteraction, 0.98f)
+                            .clickable(interactionSource = headerInteraction, indication = null) { onDayClick(day) })
                         .semantics { contentDescription = dayHeaderDescription },
                     contentAlignment = Alignment.Center
                 ) {

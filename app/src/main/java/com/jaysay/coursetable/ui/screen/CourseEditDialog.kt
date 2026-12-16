@@ -296,15 +296,22 @@ fun CourseEditDialog(
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.4f
 
     key(editorSlotKey) {
+        val original = remember(course, initialDay, initialStartPeriod, maxPeriods, totalWeeks) {
+            CourseEditorForm.from(course, initialDay, initialStartPeriod, maxPeriods, totalWeeks)
+        }
         var form by rememberSaveable(stateSaver = CourseEditorForm.saver) {
-            mutableStateOf(CourseEditorForm.from(course, initialDay, initialStartPeriod, maxPeriods, totalWeeks))
+            mutableStateOf(original)
         }
         val selectedWeeks = remember(form.weekStr) { TimeUtils.parseWeeks(form.weekStr).toSet() }
         // 周次是否被改动过：只用于提示本次保存的实际作用范围，
         // 保存范围始终由用户自己的“应用到全部周”开关决定，界面不得代为放大。
         val weeksChanged = course != null && selectedWeeks != course.weeks.toSet()
 
-        Dialog(onDismissRequest = onDismiss) {
+        var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+        val requestClose: () -> Unit = {
+            if (form == original.copy(stableSeriesId = form.stableSeriesId)) onDismiss() else confirmDiscard = true
+        }
+        Dialog(onDismissRequest = requestClose) {
             Surface(
                 modifier = Modifier.fillMaxWidth(0.96f).widthIn(max = 560.dp).fillMaxHeight(0.92f)
                     .testTag("course-edit-dialog"),
@@ -324,7 +331,7 @@ fun CourseEditDialog(
                     ) {
                         Text(if (isNew) stringResource(R.string.edit_title_add) else stringResource(R.string.edit_title_edit),
                             style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, stringResource(R.string.edit_close)) }
+                        IconButton(onClick = requestClose) { Icon(Icons.Rounded.Close, stringResource(R.string.edit_close)) }
                     }
                     HorizontalDivider()
 
@@ -710,7 +717,7 @@ fun CourseEditDialog(
                             }
                         }
                         OutlinedButton(
-                            onClick = onDismiss,
+                            onClick = requestClose,
                             modifier = Modifier.weight(0.85f).height(AppSizes.compactControl),
                             shape = AppShapes.small,
                             contentPadding = PaddingValues(horizontal = 4.dp)
@@ -759,6 +766,14 @@ fun CourseEditDialog(
             }
         }
 
+        if (confirmDiscard) {
+            AlertDialog(
+                onDismissRequest = { confirmDiscard = false },
+                title = { Text(stringResource(R.string.edit_discard_title)) },
+                confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.edit_discard)) } },
+                dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text(stringResource(R.string.edit_continue)) } }
+            )
+        }
         if (showDeleteConfirm && onDelete != null) {
             AlertDialog(
                 onDismissRequest = { showDeleteConfirm = false },

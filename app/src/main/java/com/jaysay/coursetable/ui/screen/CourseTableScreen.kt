@@ -65,6 +65,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -113,6 +115,7 @@ import com.jaysay.coursetable.ui.theme.Motion
 import com.jaysay.coursetable.ui.theme.buildResolvedCourseColorMap
 import com.jaysay.coursetable.util.TimeUtils
 import com.jaysay.coursetable.util.rememberToday
+import com.jaysay.coursetable.timeColumnWidth
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlin.math.max
@@ -225,7 +228,13 @@ fun CourseTableScreen(
     onFocusedDayChange: (Int) -> Unit,
     onAgendaClick: () -> Unit = {},
     readOnlyMessage: String? = null,
-    onRecoveryClick: () -> Unit = {}
+    onRecoveryClick: () -> Unit = {},
+    parallel: Boolean = false,
+    selectedWeek: Int = 0,
+    selectedKey: String? = null,
+    onWeekCourseClick: (Course, Int) -> Unit = { course, _ -> onCourseClick(course) },
+    moveContext: Any = courses,
+    onCourseMove: ((Course) -> Unit)? = null
 ) {
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.4f
     val bgColor = MaterialTheme.colorScheme.background
@@ -239,7 +248,7 @@ fun CourseTableScreen(
     }
     val todayDow = today.dayOfWeek.value
     val excludedWeekSet = remember(excludedWeeks) { excludedWeeks.toSet() }
-    var searchQuery by remember { mutableStateOf("") }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
 
     // 月视图锚点：epoch 天数，0 表示未初始化（首次进入月视图时按当前周所在月份重建）。
     // 锚点由落定回写持续同步：切换视图、进出详情不再重置，月视图保持用户上次所在月份；
@@ -293,17 +302,7 @@ fun CourseTableScreen(
         ScheduleViewMode.WEEK, ScheduleViewMode.MONTH -> (1..7).toList()
     }
     // 不显示时间段模式只留“节数 + 节”，栏位可以明显收窄（省下的宽度全部给课程列）。
-    fun timeWidthFor(mode: ScheduleViewMode) = if (hideTimeSlots) when (mode) {
-        ScheduleViewMode.WEEK -> 26.dp
-        ScheduleViewMode.WORK_WEEK -> 26.dp
-        ScheduleViewMode.DAY -> 30.dp
-        ScheduleViewMode.MONTH -> 26.dp
-    } else when (mode) {
-        ScheduleViewMode.WEEK -> 46.dp
-        ScheduleViewMode.WORK_WEEK -> 50.dp
-        ScheduleViewMode.DAY -> 64.dp
-        ScheduleViewMode.MONTH -> 46.dp
-    }
+    fun timeWidthFor(mode: ScheduleViewMode) = timeColumnWidth(mode, hideTimeSlots).dp
     // The seven-day columns are narrow, so they need more vertical room to show
     // course, teacher and classroom text without truncation.
     fun cellHeightFor(mode: ScheduleViewMode) = when (mode) {
@@ -920,6 +919,12 @@ fun CourseTableScreen(
                     }
                 } else {
                     WeekPagerSection(
+                        moveContext = moveContext,
+                        onCourseMove = onCourseMove,
+                        readOnly = readOnlyMessage != null,
+                        parallel = parallel,
+                        selectedWeek = selectedWeek,
+                        selectedKey = selectedKey,
                         modifier = Modifier.fillMaxSize(),
                         active = active,
                         scrollState = weekScroll,
@@ -932,7 +937,7 @@ fun CourseTableScreen(
                         currentWeek = currentWeek,
                         totalWeeks = totalWeeks,
                         onWeekChange = onWeekChange,
-                        onCourseClick = onCourseClick,
+                        onCourseClick = onWeekCourseClick,
                         onEmptyCellClick = if (readOnlyMessage == null) onAddCourseAt else ({ _, _ -> }),
                         periodTimes = periodTimes,
                         dark = dark,
@@ -963,6 +968,12 @@ fun CourseTableScreen(
  */
 @Composable
 private fun WeekPagerSection(
+    moveContext: Any,
+    onCourseMove: ((Course) -> Unit)?,
+    readOnly: Boolean,
+    parallel: Boolean,
+    selectedWeek: Int,
+    selectedKey: String?,
     active: Boolean,
     scrollState: ScrollState,
     modifier: Modifier,
@@ -975,7 +986,7 @@ private fun WeekPagerSection(
     currentWeek: Int,
     totalWeeks: Int,
     onWeekChange: (Int) -> Unit,
-    onCourseClick: (Course) -> Unit,
+    onCourseClick: (Course, Int) -> Unit,
     onEmptyCellClick: (Int, Int) -> Unit,
     periodTimes: List<PeriodTime>,
     dark: Boolean,
@@ -1024,15 +1035,23 @@ private fun WeekPagerSection(
 
     // 纵向滚动状态独立于周次：翻页时保持当前位置不重置，
     // 离开详情页或 Activity 重建时也能恢复到原位置。
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    val latestMove by rememberUpdatedState(onCourseMove)
+    val drag = remember(moveContext, viewport, active, currentWeek, readOnly, viewMode, periodTimes,
+        displayedCourses, dateExceptions, visibleDays, cellHeight, timeWidth, parallel) {
+        WeekDrag(readOnly) { latestMove?.invoke(it) }
+    }
+    val dragging = drag.active
     HorizontalPager(
         state = pagerState,
+        userScrollEnabled = !dragging,
         flingBehavior = PagerDefaults.flingBehavior(
             state = pagerState,
             pagerSnapDistance = PagerSnapDistance.atMost(1),
             snapAnimationSpec = Motion.momentum(),
             decayAnimationSpec = exponentialDecay(frictionMultiplier = 10f)
         ),
-        modifier = modifier.testTag("week-swipe-area"),
+        modifier = modifier.onSizeChanged { viewport = it }.testTag("week-swipe-area"),
         key = { it + 1 },
         beyondViewportPageCount = 1
     ) { pageIndex ->
@@ -1045,23 +1064,11 @@ private fun WeekPagerSection(
             )
         }
         val resolvedCourses = remember(
-            displayedCoursesByDay, displayedWeek, semesterStart, totalWeeks,
+            visibleDays, displayedCoursesByDay, displayedWeek, semesterStart, totalWeeks,
             excludedWeekSet, dateExceptions, searchQuery
         ) {
-            val start = TimeUtils.semesterWeekStartOrNull(semesterStart)
-            if (start == null) emptyList() else (0L..6L).flatMap { dayOffset ->
-                val date = start.plusDays((displayedWeek - 1L) * 7L + dayOffset)
-                ScheduleDateResolver.coursesOn(
-                    displayedCoursesByDay[date.dayOfWeek.value].orEmpty(),
-                    semesterStart, totalWeeks, excludedWeekSet, dateExceptions, date
-                ).filter { resolved ->
-                    !resolved.isMakeup || CourseSearch.matches(resolved.course, searchQuery)
-                }.map { resolved ->
-                    val targetDay = dayOffset.toInt() + 1
-                    resolved.course.takeIf { it.dayOfWeek == targetDay }
-                        ?: resolved.course.copy(dayOfWeek = targetDay)
-                }
-            }
+            resolveWeekGroups(visibleDays, displayedCoursesByDay, displayedWeek, semesterStart,
+                totalWeeks, excludedWeekSet, dateExceptions, searchQuery).values.flatten()
         }
         val content = when {
             displayedStatus.suspended && displayedStatus.makeupCount == 0 -> WeekContent.SUSPENDED
@@ -1119,7 +1126,7 @@ private fun WeekPagerSection(
                 }
                 WeekContent.GRID -> {
                     Column(
-                        modifier = Modifier.fillMaxSize().verticalScroll(scrollState)
+                        modifier = Modifier.fillMaxSize().verticalScroll(scrollState, enabled = !dragging)
                             .testTag(
                                 if (pageIndex == pagerState.settledPage) "schedule-scroll"
                                 else "schedule-scroll-$displayedWeek"
@@ -1127,12 +1134,16 @@ private fun WeekPagerSection(
                     ) {
                         TableGrid(
                             courses = resolvedCourses,
+                            drag = drag.takeIf { active && onCourseMove != null && displayedWeek == currentWeek &&
+                                pageIndex == pagerState.settledPage && !pagerState.isScrollInProgress },
                             colorMap = colorMap,
                             visibleDays = visibleDays,
                             timeWidth = timeWidth,
                             cellHeight = cellHeight,
                             currentWeek = displayedWeek,
-                            onCourseClick = onCourseClick,
+                            onCourseClick = { onCourseClick(it, displayedWeek) },
+                            selectedKey = selectedKey.takeIf { displayedWeek == selectedWeek },
+                            useHero = !parallel,
                             onEmptyCellClick = onEmptyCellClick,
                             periodTimes = periodTimes,
                             dark = dark,

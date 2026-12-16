@@ -1,6 +1,13 @@
 # 开发交接状态
 
-更新时间：2026-12-15
+更新时间：2026-12-16
+
+## 本轮（v3.4.40，公开发布：平行视界式双栏与周课表长按拖动改课）
+
+- 当前版本：3.4.40 / versionCode 160。
+- 平行视界双栏：新增 `ParallelSchedule.kt` 与 `NextWeekPane.kt`，基于窗口可用宽度、时间栏宽、网格列数与 `fontScale` 在双周网格、左周网格＋右下周分组列表与手机单栏三档间自适应切换，不硬塞两张表也不自动把七天切五天；学期最后一周显示「已到学期末」，右栏复用 `ScheduleDateResolver` / `AcademicCalendarStatusResolver` 展示停课、补课与周标签。点击课程或设置及二级设置只替换右栏，左栏保持周次、滚动与选中高亮；窗口缩窄以单栏全屏接住详情/设置，拉宽恢复双栏；课程编辑弹窗新增未保存修改关闭确认，右栏点开课程严格按实际发生周次读取、编辑与拆周。
+- 周课表长按拖动改课：新增 `WeekDrag.kt` 并接入 `ScheduleGrid.kt` / `CourseTableScreen.kt` / `MainActivity.kt`，仅在五天／七天主课表启用，保持单击、纵向滚动与左右翻周不退化；长按触发轻触反馈、跟手预览、目标槽位高亮及等时长移动，松手原地、越界、超出可用节次或窗口变化自动取消且不误触详情；重复课程复用 `CourseEditScope`（默认「仅本周」）与弹窗编辑共享同一套 `CourseChange`、冲突确认、`MainViewModel.updateCourses` 及撤销链路；补课与只读模式禁用拖动并给出提示。
+- 验证与交付：228 项 JVM 单元测试（含新增 `ParallelScheduleTest` 6 项与 `WeekDragTest` 4 项）全部通过，`compileDebugAndroidTestKotlin`（含新增 `ParallelScheduleUiTest`）通过，Release Lint 0 错误，R8 Release 构建、发布前本地脱敏审计与原兼容升级证书 v2/v3 签名校验通过。签名 APK 位于 `交付成品/JaySayCourseTable-v3.4.40-release.apk`（2,388,346 字节，SHA-256 `4B3892748F87B3FAF36896B79F4CE70FF092ADA77888C4F962144FA39F6AA81C`）。经用户上机实测确认后，已通过脱敏检查并公开发布 GitHub Release v3.4.40。
 
 ## 本轮（v3.4.39，公开发布：全应用界面规范统一与弹性非线性动效升级）
 
@@ -280,9 +287,9 @@
 ## 版本与安全基线
 
 - 当前开发分支：main；本轮供应商预设与连接检测设计见 `docs/AI_PROVIDER_PRESETS_PLAN_2026-09-23.md`。
-- 当前公开发布：3.4.38 / versionCode 158（GitHub Release）。
-- 当前本地交付：3.4.38 / versionCode 158（签名 APK 与 SHA-256 已写入本地 `交付成品/`）。
-- 历史发布：v3.0.0、v3.1.0–v3.1.2、v3.2.0–v3.2.6、v3.3.2、v3.4.11、v3.4.12、v3.4.27、v3.4.31、v3.4.32、v3.4.36、v3.4.37、v3.4.38。
+- 当前公开发布：3.4.40 / versionCode 160（GitHub Release）。
+- 当前本地交付：3.4.40 / versionCode 160（签名 APK 与 SHA-256 已写入本地 `交付成品/`）。
+- 历史发布：v3.0.0、v3.1.0–v3.1.2、v3.2.0–v3.2.6、v3.3.2、v3.4.11、v3.4.12、v3.4.27、v3.4.31、v3.4.32、v3.4.36、v3.4.37、v3.4.38、v3.4.39、v3.4.40。
 - 数据格式未变化：tables/preferences 仍 schemaVersion 4，可从 v2.17.1 直接覆盖升级。
 
 ## 自动化测试基线
