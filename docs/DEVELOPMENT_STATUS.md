@@ -2,6 +2,13 @@
 
 更新时间：2026-12-16
 
+## 本轮（v3.4.41，公开发布：平行视界双周网格逐行对齐与一体化优化）
+
+- 当前版本：3.4.41 / versionCode 161。
+- 逐行配对一体化排版：在 `CourseTableScreen.kt` 引入 `WeekRow` 配对行结构并与 `NextWeekPane.kt`、`CourseTableSections.kt`、`MainActivity.kt` 协同，使双周网格模式下的顶栏摘要、周次胶囊与日期跨度卡、周进度标尺、校历提示条、星期表头（含通栏 `HorizontalDivider`）和课表网格逐层水平成对对齐；右栏切入详情或设置时保持占位不绘制不拦截语义，左栏尺寸和滚动位置纹丝不动。
+- 一体化视觉与大字体适配：右栏头部补齐下周日期范围与有课天数摘要、周进度／周标签徽标、同款下周周次胶囊及同步进度标尺；双栏共享底层自定义壁纸与遮罩；`DayHeader` 按 `fontScale` 自适应高度，避免大字体裁切。
+- 验证与交付：228 项 JVM 单元测试全部通过，`compileDebugAndroidTestKotlin` 通过（在 `ParallelScheduleUiTest.kt` 新增 `pairedRowsStayAlignedAcrossResizeSearchAndCalendar` 零像素误差回归断言，覆盖横竖屏、1.5x 大字体、单侧长校历标签与搜索框展开），Release Lint 0 错误，R8 Release 构建、发布前本地脱敏审计与原兼容升级证书 v2/v3 签名校验通过。签名 APK 位于 `交付成品/JaySayCourseTable-v3.4.41-release.apk`（2,388,346 字节，SHA-256 `10E72AED07332BB8A0A0634408104D525A2DADAD9B7A5C8A2F9447F4CBDB108E`）。经用户平板实机测试确认后，已通过脱敏检查并公开发布 GitHub Release v3.4.41。
+
 ## 本轮（v3.4.40，公开发布：平行视界式双栏与周课表长按拖动改课）
 
 - 当前版本：3.4.40 / versionCode 160。
@@ -287,9 +294,9 @@
 ## 版本与安全基线
 
 - 当前开发分支：main；本轮供应商预设与连接检测设计见 `docs/AI_PROVIDER_PRESETS_PLAN_2026-09-23.md`。
-- 当前公开发布：3.4.40 / versionCode 160（GitHub Release）。
-- 当前本地交付：3.4.40 / versionCode 160（签名 APK 与 SHA-256 已写入本地 `交付成品/`）。
-- 历史发布：v3.0.0、v3.1.0–v3.1.2、v3.2.0–v3.2.6、v3.3.2、v3.4.11、v3.4.12、v3.4.27、v3.4.31、v3.4.32、v3.4.36、v3.4.37、v3.4.38、v3.4.39、v3.4.40。
+- 当前公开发布：3.4.41 / versionCode 161（GitHub Release）。
+- 当前本地交付：3.4.41 / versionCode 161（签名 APK 与 SHA-256 已写入本地 `交付成品/`）。
+- 历史发布：v3.0.0、v3.1.0–v3.1.2、v3.2.0–v3.2.6、v3.3.2、v3.4.11、v3.4.12、v3.4.27、v3.4.31、v3.4.32、v3.4.36、v3.4.37、v3.4.38、v3.4.39、v3.4.40、v3.4.41。
 - 数据格式未变化：tables/preferences 仍 schemaVersion 4，可从 v2.17.1 直接覆盖升级。
 
 ## 自动化测试基线
