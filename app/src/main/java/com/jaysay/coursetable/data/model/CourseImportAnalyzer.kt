@@ -128,11 +128,12 @@ object CourseImportAnalyzer {
     fun findConflicts(
         existing: List<Course>,
         candidate: Course,
-        excludedUniqueKeys: Set<String> = emptySet()
+        excludedUniqueKeys: Set<String> = emptySet(),
+        includeIdentical: Boolean = false
     ): List<CourseConflict> {
         val result = mutableListOf<CourseConflict>()
         existing.forEach { other ->
-            if (other.importIdentityKey == candidate.importIdentityKey) return@forEach
+            if (!includeIdentical && other.importIdentityKey == candidate.importIdentityKey) return@forEach
             if (other.uniqueKey in excludedUniqueKeys) return@forEach
             buildConflict(candidate, other, ConflictSource.EXISTING)?.let(result::add)
         }

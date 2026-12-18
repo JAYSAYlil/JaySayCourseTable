@@ -1,9 +1,12 @@
 package com.jaysay.coursetable.ui.screen
 import com.jaysay.coursetable.ui.components.AppDropdownMenu
 import com.jaysay.coursetable.ui.components.AppTextButton as TextButton
-import com.jaysay.coursetable.ui.components.AppIconButton as IconButton
+import androidx.compose.material3.IconButton
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -11,13 +14,18 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.selected
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.text.style.TextOverflow
 import com.jaysay.coursetable.ui.theme.pressScale
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -36,6 +44,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerSnapDistance
@@ -49,6 +58,7 @@ import androidx.compose.material.icons.rounded.CalendarViewDay
 import androidx.compose.material.icons.rounded.CalendarViewMonth
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material.icons.rounded.ViewWeek
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -70,14 +80,15 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -110,16 +121,12 @@ import com.jaysay.coursetable.data.preferences.PeriodTime
 import com.jaysay.coursetable.ui.components.ReadOnlyRecoveryBanner
 import com.jaysay.coursetable.ui.components.ScheduleOverviewBar
 import com.jaysay.coursetable.ui.components.CustomBackgroundImage
-import com.jaysay.coursetable.ui.theme.AppShapes
-import com.jaysay.coursetable.ui.theme.AppSizes
 import com.jaysay.coursetable.ui.theme.Motion
 import com.jaysay.coursetable.ui.theme.buildResolvedCourseColorMap
 import com.jaysay.coursetable.util.TimeUtils
 import com.jaysay.coursetable.util.rememberToday
 import com.jaysay.coursetable.previewWeek
 import com.jaysay.coursetable.timeColumnWidth
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlin.math.max
 import java.time.LocalDate
 
@@ -129,10 +136,11 @@ import java.time.LocalDate
  * 每 30 秒只重组摘要组件，课表网格与课程卡片不随分钟刷新重组。
  */
 /** 视图模式对应的切换按钮图标：月视图用整月日历图标，其余沿用原图标。 */
-private fun viewModeIcon(mode: ScheduleViewMode) = when (mode) {
+internal fun viewModeIcon(mode: ScheduleViewMode) = when (mode) {
     ScheduleViewMode.DAY -> Icons.Rounded.CalendarViewDay
     ScheduleViewMode.MONTH -> Icons.Rounded.CalendarViewMonth
-    else -> Icons.Rounded.ViewWeek
+    ScheduleViewMode.WORK_WEEK -> WorkWeekIcon
+    ScheduleViewMode.WEEK -> Icons.Rounded.ViewWeek
 }
 
 @Composable
@@ -257,14 +265,36 @@ fun CourseTableScreen(
     selectedKey: String? = null,
     onWeekCourseClick: (Course, Int) -> Unit = { course, _ -> onCourseClick(course) },
     moveContext: Any = courses,
-    onCourseMove: ((Course) -> Unit)? = null,
+    onCourseMove: ((course: Course, fromWeek: Int, targetWeek: Int) -> Unit)? = null,
     renderBackground: Boolean = true,
     previewScroll: ScrollState? = null,
     previewVisible: Boolean = true
 ) {
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.4f
     val bgColor = MaterialTheme.colorScheme.background
+    // Keep the pager and model anchored while only the visible week changes during a drag.
+    val sourceWeek = currentWeek
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    val drag = remember { WeekDrag() }
+    drag.sync(readOnlyMessage != null, sourceWeek, totalWeeks) { course, from, target ->
+        onCourseMove?.invoke(course, from, target)
+    }
+    LaunchedEffect(moveContext, sourceWeek, totalWeeks, viewport, viewMode, readOnlyMessage, periodTimes, LocalDensity.current) {
+        drag.resetInteraction()
+    }
+    val currentWeek = drag.week
     val navigationHapticView = LocalView.current
+    fun navigateWeek(direction: Int) {
+        if (!drag.tracking) {
+            onWeekChange(currentWeek + direction)
+            return
+        }
+        val previous = drag.week
+        drag.stepWeek(direction)
+        if (drag.week != previous) {
+            navigationHapticView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        }
+    }
 
     // 生命周期感知的“今天”：跨午夜、回到前台或时区变化后自动校准今日相关展示
     // （今日列、今日徽标、定位目标），不改变用户的浏览周次/月份/滚动位置。
@@ -443,7 +473,7 @@ fun CourseTableScreen(
                 // complete drawing-safe region, including cutouts and side navigation.
                 // Keep wallpaper outside this padding so it still fills the window.
                 .safeDrawingPadding()
-                .testTag("course-table-screen")
+                .onSizeChanged { viewport = it }.testTag("course-table-screen")
         ) {
         val next = previewScroll?.let { previewWeek(currentWeek, totalWeeks) }
         val preview = remember(next, viewMode, courses, semesterStart, totalWeeks, excludedWeekSet, dateExceptions, weekLabels) {
@@ -495,32 +525,58 @@ fun CourseTableScreen(
             // Convert each actual line size separately: Android's nonlinear font scaling
             // makes converting the sum as one large sp value underestimate small text.
             val navigationHeight = if (largeNavigationText) with(navigationDensity) {
-                17.sp.toDp() * 2 + 13.sp.toDp()
-            } + 32.dp else 60.dp
-            WeekRow(preview, previewVisible, secondary = { Navigation(navigationHeight, dark) }) {
+                18.sp.toDp() * 2 + 13.sp.toDp()
+            } + 28.dp else 58.dp
+            val isCurrentPeriodHighlighted = if (viewMode == ScheduleViewMode.MONTH) {
+                monthAnchorDate.withDayOfMonth(1) == today.withDayOfMonth(1)
+            } else todayWeek > 0 && (if (viewMode == ScheduleViewMode.DAY) displayedWeek else currentWeek) == todayWeek
+            val scheme = MaterialTheme.colorScheme
+            val capsuleColor by animateColorAsState(
+                if (isCurrentPeriodHighlighted) scheme.primaryContainer.copy(alpha = if (dark) 0.92f else 0.88f)
+                else scheme.surfaceVariant.copy(alpha = if (dark) 0.76f else 0.62f), Motion.eased(240))
+            val borderColor by animateColorAsState(
+                if (isCurrentPeriodHighlighted) scheme.primary.copy(alpha = if (dark) 0.62f else 0.36f)
+                else scheme.outlineVariant.copy(alpha = 0.72f), Motion.eased(240))
+            val borderWidth by animateDpAsState(if (isCurrentPeriodHighlighted) 1.dp else 0.75.dp, Motion.eased(220))
+            val titleColor by animateColorAsState(
+                if (isCurrentPeriodHighlighted) scheme.onPrimaryContainer else scheme.onSurface, Motion.eased(220))
+            val summaryColor by animateColorAsState(
+                if (isCurrentPeriodHighlighted) scheme.primary else scheme.onSurfaceVariant, Motion.eased(220))
+            val previousPress = remember { MutableInteractionSource() }
+            val nextPress = remember { MutableInteractionSource() }
+            val leftPressed by previousPress.collectIsPressedAsState()
+            val rightPressed by nextPress.collectIsPressedAsState()
+            val pressDirection = rightPressed.compareTo(leftPressed).toFloat()
+            val monthly = viewMode == ScheduleViewMode.MONTH
+            val periodIndex = if (monthly) monthAnchorIndex else displayedWeek
+            WeekRow(preview, previewVisible, secondary = {
+                Navigation(navigationHeight, dark, todayWeek, pressDirection)
+            }) {
                 Row(
-                modifier = Modifier.fillMaxWidth().height(navigationHeight).padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().height(navigationHeight).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = NavigationBottomPadding),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    modifier = Modifier.weight(1f).fillMaxHeight().testTag("week-navigation"),
-                    shape = AppShapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (dark) 0.76f else 0.62f),
-                    border = BorderStroke(
-                        0.75.dp,
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
-                    )
+                    modifier = Modifier.weight(1f).fillMaxHeight().testTag("week-navigation")
+                        .semantics { selected = isCurrentPeriodHighlighted }
+                        .then(key(monthly) {
+                            Modifier.capsuleMotion(periodIndex, isCurrentPeriodHighlighted, pressDirection)
+                        }),
+                    shape = CircleShape,
+                    color = capsuleColor,
+                    border = BorderStroke(borderWidth, borderColor)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             onClick = {
+                                if (!drag.tracking) navigationHapticView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                                 if (viewMode == ScheduleViewMode.MONTH) {
                                     monthAnchorEpoch = monthAnchorDate.minusMonths(1).toEpochDay()
                                 } else if (viewMode == ScheduleViewMode.DAY) {
                                     requestDayDate(dayPreviewDate.minusWeeks(1))
                                 } else {
-                                    onWeekChange(currentWeek - 1)
+                                    navigateWeek(-1)
                                 }
                             },
                             enabled = when (viewMode) {
@@ -528,7 +584,8 @@ fun CourseTableScreen(
                                 ScheduleViewMode.DAY -> displayedWeek > 1
                                 else -> currentWeek > 1
                             },
-                            modifier = Modifier.size(AppSizes.compactControl)
+                            interactionSource = previousPress,
+                            modifier = Modifier.size(46.dp).pressScale(previousPress, 0.94f)
                         ) {
                             Icon(
                                 Icons.Rounded.ChevronLeft,
@@ -541,88 +598,41 @@ fun CourseTableScreen(
                                 modifier = Modifier.size(27.dp)
                             )
                         }
-                        AnimatedContent(
-                            targetState = viewMode == ScheduleViewMode.MONTH,
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.Center,
-                            transitionSpec = {
-                                (fadeIn(Motion.eased(150)) + slideInVertically(Motion.snappy()) { it / 5 }) togetherWith
-                                    fadeOut(Motion.exitEased(100))
-                            },
-                            label = "navigationTitle"
-                        ) { monthTitle ->
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                if (monthTitle) {
-                                    Text(
-                                        text = stringResource(
-                                            if (largeNavigationText) R.string.month_header_stacked else R.string.month_header_title,
-                                            monthAnchorDate.year,
-                                            monthAnchorDate.monthValue
-                                        ),
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        lineHeight = 17.sp,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = if (largeNavigationText) 2 else 1
-                                    )
-                                    Text(
-                                        text = stringResource(if (largeNavigationText) R.string.month_course_count_short else R.string.month_course_count, monthCourseCount),
-                                        modifier = Modifier.fillMaxWidth().testTag("month-course-count"),
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                        fontWeight = FontWeight.Medium,
-                                        fontSize = 10.sp,
-                                        lineHeight = 13.sp,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        overflow = TextOverflow.Ellipsis, maxLines = 1
-                                    )
-                                } else {
-                                    Text(
-                                        text = stringResource(R.string.course_week_number, displayedWeek),
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        overflow = TextOverflow.Ellipsis, maxLines = 1
-                                    )
-                                    Text(
-                                        text = when {
-                                            weekStatus.suspended && weekStatus.label != null -> stringResource(
-                                                R.string.course_week_label_suspended, weekStatus.label
-                                            )
-                                            weekStatus.suspended -> stringResource(R.string.course_calendar_context_suspended)
-                                            weekStatus.label != null -> stringResource(
-                                                R.string.course_week_label_count, weekStatus.label, weekCourses.size
-                                            )
-                                            weekStatus.dateAdjustmentCount > 0 -> stringResource(
-                                                R.string.course_week_adjustment_count,
-                                                weekCourses.size,
-                                                weekStatus.dateAdjustmentCount
-                                            )
-                                            else -> stringResource(R.string.course_week_course_count, weekCourses.size) +
-                                                if ((if (viewMode == ScheduleViewMode.DAY) displayedWeek else currentWeek) == todayWeek) {
-                                                    stringResource(R.string.course_week_today_suffix)
-                                                } else ""
-                                            },
-                                        fontWeight = FontWeight.Medium,
-                                        fontSize = 10.sp,
-                                        color = if ((if (viewMode == ScheduleViewMode.DAY) displayedWeek else currentWeek) == todayWeek) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        overflow = TextOverflow.Ellipsis, maxLines = 1
-                                    )
-                                }
-                            }
+
+                        val title = if (monthly) stringResource(
+                            if (largeNavigationText) R.string.month_header_stacked else R.string.month_header_title,
+                            monthAnchorDate.year, monthAnchorDate.monthValue
+                        ) else stringResource(R.string.course_week_number, displayedWeek)
+                        val summary = if (monthly) stringResource(
+                            if (largeNavigationText) R.string.month_course_count_short else R.string.month_course_count,
+                            monthCourseCount
+                        ) else when {
+                            weekStatus.suspended && weekStatus.label != null -> stringResource(
+                                R.string.course_week_label_suspended, weekStatus.label
+                            )
+                            weekStatus.suspended -> stringResource(R.string.course_calendar_context_suspended)
+                            weekStatus.label != null -> stringResource(
+                                R.string.course_week_label_count, weekStatus.label, weekCourses.size
+                            )
+                            weekStatus.dateAdjustmentCount > 0 -> stringResource(
+                                R.string.course_week_adjustment_count,
+                                weekCourses.size,
+                                weekStatus.dateAdjustmentCount
+                            )
+                            else -> stringResource(R.string.course_week_course_count, weekCourses.size)
                         }
+                        PeriodTitle(Modifier.weight(1f).fillMaxHeight(), viewMode,
+                            periodIndex, title, summary,
+                            titleColor, summaryColor, largeNavigationText && monthly)
                         IconButton(
                             onClick = {
+                                if (!drag.tracking) navigationHapticView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                                 if (viewMode == ScheduleViewMode.MONTH) {
                                     monthAnchorEpoch = monthAnchorDate.plusMonths(1).toEpochDay()
                                 } else if (viewMode == ScheduleViewMode.DAY) {
                                     requestDayDate(dayPreviewDate.plusWeeks(1))
                                 } else {
-                                    onWeekChange(currentWeek + 1)
+                                    navigateWeek(+1)
                                 }
                             },
                             enabled = when (viewMode) {
@@ -630,7 +640,8 @@ fun CourseTableScreen(
                                 ScheduleViewMode.DAY -> displayedWeek < totalWeeks
                                 else -> currentWeek < totalWeeks
                             },
-                            modifier = Modifier.size(AppSizes.compactControl)
+                            interactionSource = nextPress,
+                            modifier = Modifier.size(46.dp).pressScale(nextPress, 0.94f)
                         ) {
                             Icon(
                                 Icons.Rounded.ChevronRight,
@@ -647,41 +658,45 @@ fun CourseTableScreen(
                 }
                 Box {
                     val viewBtnInteraction = remember { MutableInteractionSource() }
+                    val modeDescription = stringResource(R.string.course_view_mode_current_desc, viewMode.label)
+                    val buttonScale by animateFloatAsState(if (viewMenuExpanded) 0.94f else 1f, Motion.snappy())
+                    val rotation by animateFloatAsState(if (viewMenuExpanded) 15f else 0f, Motion.snappy())
+                    val buttonColor by animateColorAsState(
+                        if (viewMenuExpanded) scheme.primary else scheme.primaryContainer.copy(alpha = if (dark) 0.86f else 0.76f),
+                        Motion.eased(220))
+                    val iconColor by animateColorAsState(
+                        if (viewMenuExpanded) scheme.onPrimary else scheme.onPrimaryContainer, Motion.eased(220))
+                    val buttonBorder by animateColorAsState(
+                        if (viewMenuExpanded) scheme.primary else scheme.primary.copy(alpha = if (dark) 0.56f else 0.32f),
+                        Motion.eased(220))
                     Surface(
                         onClick = { viewMenuExpanded = true },
                         interactionSource = viewBtnInteraction,
-                        modifier = Modifier.width(70.dp).fillMaxHeight().pressScale(viewBtnInteraction, 0.94f)
-                            .testTag("view-mode-button"),
-                        shape = AppShapes.medium,
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (dark) 0.92f else 0.78f),
-                        border = BorderStroke(
-                            0.9.dp,
-                            weekControlTint.copy(alpha = if (dark) 0.68f else 0.38f)
-                        )
+                        modifier = Modifier.fillMaxHeight().aspectRatio(1f)
+                            .pressScale(viewBtnInteraction, 0.94f)
+                            .graphicsLayer { scaleX = buttonScale; scaleY = buttonScale }
+                            .testTag("view-mode-button").semantics { contentDescription = modeDescription },
+                        shape = CircleShape,
+                        color = buttonColor,
+                        border = BorderStroke(0.9.dp, buttonBorder)
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                viewModeIcon(viewMode),
-                                stringResource(R.string.course_view_mode_current_desc, viewMode.label),
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(21.dp)
-                            )
-                            Text(
-                                viewMode.label,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
+                        Box(contentAlignment = Alignment.Center) {
+                            AnimatedContent(viewMode, transitionSpec = {
+                                (scaleIn(Motion.snappy(), 0.8f) + fadeIn(Motion.eased(160))) togetherWith
+                                    (scaleOut(Motion.exitEased(110), 0.8f) + fadeOut(Motion.exitEased(110)))
+                            }, label = "modeIcon") { mode ->
+                                Icon(viewModeIcon(mode), null, tint = iconColor,
+                                    modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = rotation })
+                            }
                         }
                     }
                     AppDropdownMenu(
                         expanded = viewMenuExpanded,
-                        transformOrigin = TransformOrigin(1f, 0f),
+                        transformOrigin = TransformOrigin(0.85f, 0f),
+                        initialScale = 0.76f,
+                        rise = 8.dp,
                         onDismissRequest = { viewMenuExpanded = false },
-                        shape = AppShapes.medium,
+                        shape = RoundedCornerShape(20.dp),
                         containerColor = MaterialTheme.colorScheme.surface,
                         tonalElevation = 0.dp,
                         shadowElevation = 12.dp,
@@ -845,17 +860,35 @@ fun CourseTableScreen(
                 viewMode == ScheduleViewMode.WEEK || viewMode == ScheduleViewMode.WORK_WEEK,
                 saver = ScrollState.Saver
             ) { ScrollState(0) }
-            WeekRow(preview, previewVisible, Modifier.weight(1f), secondary = {
+            Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().then(drag.run { Modifier.dragInput() })) {
+            WeekRow(preview, previewVisible, Modifier.fillMaxSize(), secondary = {
                 if (!previewVisible) return@WeekRow
-                Column(Modifier.fillMaxSize().testTag("preview-scroll").verticalScroll(requireNotNull(previewScroll))) {
-                    TableGrid(
-                        entries, colorMap, days, timeWidthFor(viewMode), cellHeightFor(viewMode), week,
-                        onCourseClick = { onWeekCourseClick(it, week) }, onEmptyCellClick = { _, _ -> },
-                        periodTimes = periodTimes, dark = dark, todayWeek = todayWeek, todayDow = todayDow,
-                        viewMode = viewMode, hasCustomBackground = customBackground != null,
-                        weekCardCompactInfo = weekCardCompactInfo, hideTimeSlots = hideTimeSlots,
-                        useHero = false, preview = true
-                    )
+                val activeWeek = this.week
+                AnimatedContent(
+                    targetState = this,
+                    contentKey = { it.week },
+                    transitionSpec = {
+                        val sign = if (targetState.week > initialState.week) 1 else -1
+                        (slideInHorizontally(tween(170)) { sign * it / 8 } + fadeIn(tween(170))) togetherWith
+                            (slideOutHorizontally(tween(170)) { -sign * it / 8 } + fadeOut(tween(170)))
+                    },
+                    label = "previewWeek"
+                ) { displayed ->
+                    val active = displayed.week == activeWeek
+                    val scroll = if (active) requireNotNull(previewScroll) else rememberScrollState(previewScroll?.value ?: 0)
+                    Column(Modifier.fillMaxSize()
+                        .then(if (active) Modifier.testTag("preview-scroll") else Modifier)
+                        .verticalScroll(scroll, enabled = active && !drag.active && !drag.armed)) {
+                        TableGrid(
+                            displayed.entries, colorMap, displayed.days, timeWidthFor(viewMode), cellHeightFor(viewMode), displayed.week,
+                            onCourseClick = { if (active) onWeekCourseClick(it, displayed.week) }, onEmptyCellClick = { _, _ -> },
+                            periodTimes = periodTimes, dark = dark, todayWeek = todayWeek, todayDow = todayDow,
+                            viewMode = viewMode, hasCustomBackground = customBackground != null,
+                            weekCardCompactInfo = weekCardCompactInfo, hideTimeSlots = hideTimeSlots,
+                            useHero = false, preview = true,
+                            drag = drag.takeUnless { !active || (displayed.status.suspended && displayed.status.makeupCount == 0) }
+                        )
+                    }
                 }
             }) {
                 AnimatedContent(
@@ -874,42 +907,8 @@ fun CourseTableScreen(
                     val monthPagerState = rememberPagerState(
                         initialPage = monthAnchorIndex.coerceIn(0, monthCount - 1)
                     ) { monthCount }
-                    // Pager 是月份显示的唯一真源；锚点只用于外部按钮/定位今天的跳转请求。
-                    // 用 currentPage 做目标判断，避免 settledPage 更新与重组之间重复启动动画。
-                    LaunchedEffect(monthAnchorEpoch, monthCount, active) {
-                        if (!active) return@LaunchedEffect
-                        if (monthAnchorEpoch == 0L) return@LaunchedEffect
-                        // 外部跳转不能抢占用户正在进行的拖拽；若请求发生在拖拽期间，
-                        // 等待 Pager 空闲后再处理最新目标，避免请求被静默丢弃。
-                        snapshotFlow { monthPagerState.isScrollInProgress }
-                            .first { isScrolling -> !isScrolling }
-                        val target = monthIndexOf(LocalDate.ofEpochDay(monthAnchorEpoch))
-                            .coerceIn(0, monthCount - 1)
-                        if (monthPagerState.currentPage != target && !monthPagerState.isScrollInProgress) {
-                            monthPagerState.animateScrollToPage(target, animationSpec = Motion.interactive())
-                        }
-                    }
-                    val monthHapticView = LocalView.current
-                    var skipInitialMonthHaptic by remember { mutableStateOf(true) }
-                    // collect 协程捕获的 monthAnchorEpoch 是首次组合的旧值；滑动落定后外部
-                    // 状态已是最新，若与旧值比较会误判并回滚月份锚点。rememberUpdatedState
-                    // 保证协程内永远读到最新值（与日视图翻页器同一修复模式）。
-                    val currentMonthAnchor by androidx.compose.runtime.rememberUpdatedState(monthAnchorEpoch)
-                    LaunchedEffect(monthPagerState, active) {
-                        if (!active) return@LaunchedEffect
-                        snapshotFlow { monthPagerState.settledPage }
-                            .distinctUntilChanged()
-                            .collect { page ->
-                                val epoch = monthOf(page).toEpochDay()
-                                if (epoch != currentMonthAnchor) {
-                                    monthAnchorEpoch = epoch
-                                }
-                                if (skipInitialMonthHaptic) {
-                                    skipInitialMonthHaptic = false
-                                } else {
-                                    monthHapticView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-                                }
-                            }
+                    SyncSchedulePager(monthPagerState, monthAnchorIndex, monthCount, active) { page ->
+                        monthAnchorEpoch = monthOf(page).toEpochDay()
                     }
                     val monthFling = PagerDefaults.flingBehavior(
                         state = monthPagerState,
@@ -985,9 +984,8 @@ fun CourseTableScreen(
                     }
                 } else {
                     WeekPagerSection(
-                        moveContext = moveContext,
-                        onCourseMove = onCourseMove,
-                        readOnly = readOnlyMessage != null,
+                        drag = drag,
+                        canMove = onCourseMove != null,
                         parallel = parallel,
                         selectedWeek = selectedWeek,
                         selectedKey = selectedKey,
@@ -1000,7 +998,7 @@ fun CourseTableScreen(
                         visibleDays = remember(mode) { visibleDaysFor(mode) },
                         timeWidth = timeWidthFor(mode),
                         cellHeight = cellHeightFor(mode),
-                        currentWeek = currentWeek,
+                        currentWeek = sourceWeek,
                         totalWeeks = totalWeeks,
                         onWeekChange = onWeekChange,
                         onCourseClick = onWeekCourseClick,
@@ -1023,6 +1021,8 @@ fun CourseTableScreen(
                 }
                 }
             }
+            drag.Overlay()
+            }
         }
             }
         }
@@ -1035,9 +1035,8 @@ fun CourseTableScreen(
  */
 @Composable
 private fun WeekPagerSection(
-    moveContext: Any,
-    onCourseMove: ((Course) -> Unit)?,
-    readOnly: Boolean,
+    drag: WeekDrag,
+    canMove: Boolean,
     parallel: Boolean,
     selectedWeek: Int,
     selectedKey: String?,
@@ -1070,157 +1069,136 @@ private fun WeekPagerSection(
     dateExceptions: List<ScheduleDateException>,
     weekLabels: Map<Int, String>
 ) {
-    val onWeekChangeState by rememberUpdatedState(onWeekChange)
-    val currentWeekState by rememberUpdatedState(currentWeek)
+
     val pagerState = rememberPagerState(
         initialPage = (currentWeek - 1).coerceIn(0, (totalWeeks - 1).coerceAtLeast(0))
     ) { totalWeeks.coerceAtLeast(1) }
 
-    // 用户滑动结束后回写周次；外部（箭头/定位今天）改变周次时滚动到对应页。
-    val weekHapticView = LocalView.current
-    LaunchedEffect(pagerState, active) {
-        if (!active) return@LaunchedEffect
-        // 以效果启动时的落定页为基线：屏幕重回组合（课程详情返回、切视图）时的
-        // 初始快照不回写共享周次，避免外部同步效果再把 Pager 拽向旧周（乱跳根源）。
-        var lastSettledPage = pagerState.settledPage
-        snapshotFlow { pagerState.settledPage }.collect { page ->
-            val pageChanged = page != lastSettledPage
-            lastSettledPage = page
-            if (pageChanged && page + 1 != currentWeekState) {
-                onWeekChangeState(page + 1)
-                weekHapticView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-            }
-        }
-    }
-    LaunchedEffect(currentWeek, totalWeeks, active) {
-        if (!active) return@LaunchedEffect
-        val target = (currentWeek - 1).coerceIn(0, totalWeeks - 1)
-        if (pagerState.settledPage != target && !pagerState.isScrollInProgress) {
-            pagerState.animateScrollToPage(target, animationSpec = Motion.interactive())
-        }
+    SyncSchedulePager(pagerState, currentWeek - 1, totalWeeks, active) { page ->
+        onWeekChange(page + 1)
     }
 
     // 纵向滚动状态独立于周次：翻页时保持当前位置不重置，
     // 离开详情页或 Activity 重建时也能恢复到原位置。
-    var viewport by remember { mutableStateOf(IntSize.Zero) }
-    val latestMove by rememberUpdatedState(onCourseMove)
-    val drag = remember(moveContext, viewport, active, currentWeek, readOnly, viewMode, periodTimes,
-        displayedCourses, dateExceptions, visibleDays, cellHeight, timeWidth, parallel) {
-        WeekDrag(readOnly) { latestMove?.invoke(it) }
-    }
     val dragging = drag.active
     HorizontalPager(
         state = pagerState,
-        userScrollEnabled = !dragging,
+        userScrollEnabled = !dragging && !drag.armed,
         flingBehavior = PagerDefaults.flingBehavior(
             state = pagerState,
             pagerSnapDistance = PagerSnapDistance.atMost(1),
             snapAnimationSpec = Motion.momentum(),
             decayAnimationSpec = exponentialDecay(frictionMultiplier = 10f)
         ),
-        modifier = modifier.onSizeChanged { viewport = it }.testTag("week-swipe-area"),
+        modifier = modifier.testTag("week-swipe-area"),
         key = { it + 1 },
         beyondViewportPageCount = 1
     ) { pageIndex ->
-        val displayedWeek = pageIndex + 1
-        val displayedStatus = remember(
-            displayedWeek, semesterStart, totalWeeks, excludedWeekSet, dateExceptions, weekLabels
-        ) {
-            AcademicCalendarStatusResolver.week(
+        val requestedWeek = if (dragging && pageIndex + 1 == currentWeek) drag.week else pageIndex + 1
+        AnimatedContent(requestedWeek, transitionSpec = {
+            val sign = if (targetState > initialState) 1 else -1
+            (slideInHorizontally(tween(170)) { sign * it / 8 } + fadeIn(tween(170))) togetherWith
+                (slideOutHorizontally(tween(170)) { -sign * it / 8 } + fadeOut(tween(170)))
+        }, label = "dragWeek") { displayedWeek ->
+            val displayedStatus = remember(
                 displayedWeek, semesterStart, totalWeeks, excludedWeekSet, dateExceptions, weekLabels
-            )
-        }
-        val resolvedCourses = remember(
-            visibleDays, displayedCoursesByDay, displayedWeek, semesterStart, totalWeeks,
-            excludedWeekSet, dateExceptions, searchQuery
-        ) {
-            resolveWeekGroups(visibleDays, displayedCoursesByDay, displayedWeek, semesterStart,
-                totalWeeks, excludedWeekSet, dateExceptions, searchQuery).values.flatten()
-        }
-        val content = when {
-            displayedStatus.suspended && displayedStatus.makeupCount == 0 -> WeekContent.SUSPENDED
-            displayedCourses.isEmpty() -> WeekContent.NO_RESULTS
-            else -> WeekContent.GRID
-        }
-        AnimatedContent(
-            targetState = content,
-            transitionSpec = { fadeIn(Motion.eased(160)) togetherWith fadeOut(Motion.exitEased(100)) },
-            label = "weekContent"
-        ) { state ->
-            when (state) {
-                WeekContent.SUSPENDED -> {
-                    Column(
-                        modifier = Modifier.fillMaxSize().padding(24.dp).testTag("suspended-week-content"),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            Icons.Rounded.EventBusy,
-                            null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(38.dp)
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            displayedStatus.label ?: stringResource(
-                                R.string.course_week_suspended, displayedWeek
-                            ),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            stringResource(R.string.course_week_suspended_hint),
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                WeekContent.NO_RESULTS -> {
-                    Column(
-                        modifier = Modifier.fillMaxSize().padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            stringResource(R.string.course_search_no_match, searchQuery),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        TextButton(onClick = onClearSearch) {
-                            Text(stringResource(R.string.course_search_clear))
+            ) {
+                AcademicCalendarStatusResolver.week(
+                    displayedWeek, semesterStart, totalWeeks, excludedWeekSet, dateExceptions, weekLabels
+                )
+            }
+            val resolvedCourses = remember(
+                visibleDays, displayedCoursesByDay, displayedWeek, semesterStart, totalWeeks,
+                excludedWeekSet, dateExceptions, searchQuery
+            ) {
+                resolveWeekGroups(visibleDays, displayedCoursesByDay, displayedWeek, semesterStart,
+                    totalWeeks, excludedWeekSet, dateExceptions, searchQuery).values.flatten()
+            }
+            val content = when {
+                displayedStatus.suspended && displayedStatus.makeupCount == 0 -> WeekContent.SUSPENDED
+                displayedCourses.isEmpty() -> WeekContent.NO_RESULTS
+                else -> WeekContent.GRID
+            }
+            AnimatedContent(
+                targetState = content,
+                transitionSpec = { fadeIn(Motion.eased(160)) togetherWith fadeOut(Motion.exitEased(100)) },
+                label = "weekContent"
+            ) { state ->
+                when (state) {
+                    WeekContent.SUSPENDED -> {
+                        Column(
+                            modifier = Modifier.fillMaxSize().padding(24.dp).testTag("suspended-week-content"),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.EventBusy,
+                                null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(38.dp)
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                displayedStatus.label ?: stringResource(
+                                    R.string.course_week_suspended, displayedWeek
+                                ),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                stringResource(R.string.course_week_suspended_hint),
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
-                }
-                WeekContent.GRID -> {
-                    Column(
-                        modifier = Modifier.fillMaxSize().verticalScroll(scrollState, enabled = !dragging)
-                            .testTag(
-                                if (pageIndex == pagerState.settledPage) "schedule-scroll"
-                                else "schedule-scroll-$displayedWeek"
+                    WeekContent.NO_RESULTS -> {
+                        Column(
+                            modifier = Modifier.fillMaxSize().padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                stringResource(R.string.course_search_no_match, searchQuery),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                    ) {
-                        TableGrid(
-                            courses = resolvedCourses,
-                            drag = drag.takeIf { active && onCourseMove != null && displayedWeek == currentWeek &&
-                                pageIndex == pagerState.settledPage && !pagerState.isScrollInProgress },
-                            colorMap = colorMap,
-                            visibleDays = visibleDays,
-                            timeWidth = timeWidth,
-                            cellHeight = cellHeight,
-                            currentWeek = displayedWeek,
-                            onCourseClick = { onCourseClick(it, displayedWeek) },
-                            selectedKey = selectedKey.takeIf { displayedWeek == selectedWeek },
-                            useHero = !parallel,
-                            onEmptyCellClick = onEmptyCellClick,
-                            periodTimes = periodTimes,
-                            dark = dark,
-                            todayWeek = todayWeek,
-                            todayDow = todayDow,
-                            viewMode = viewMode,
-                            hasCustomBackground = hasCustomBackground,
-                            weekCardCompactInfo = weekCardCompactInfo,
-                            hideTimeSlots = hideTimeSlots
-                        )
+                            TextButton(onClick = onClearSearch) {
+                                Text(stringResource(R.string.course_search_clear))
+                            }
+                        }
+                    }
+                    WeekContent.GRID -> {
+                        Column(
+                            modifier = Modifier.fillMaxSize().verticalScroll(scrollState, enabled = !dragging && !drag.armed)
+                                .testTag(
+                                    if (pageIndex == pagerState.settledPage) "schedule-scroll"
+                                    else "schedule-scroll-$displayedWeek"
+                                )
+                        ) {
+                            TableGrid(
+                                courses = resolvedCourses,
+                                drag = drag.takeIf { displayedWeek == requestedWeek && active && canMove && content == WeekContent.GRID && pageIndex + 1 == currentWeek &&
+                                    pageIndex == pagerState.settledPage && !pagerState.isScrollInProgress },
+                                colorMap = colorMap,
+                                visibleDays = visibleDays,
+                                timeWidth = timeWidth,
+                                cellHeight = cellHeight,
+                                currentWeek = displayedWeek,
+                                onCourseClick = { onCourseClick(it, displayedWeek) },
+                                selectedKey = selectedKey.takeIf { displayedWeek == selectedWeek },
+                                useHero = !parallel,
+                                onEmptyCellClick = onEmptyCellClick,
+                                periodTimes = periodTimes,
+                                dark = dark,
+                                todayWeek = todayWeek,
+                                todayDow = todayDow,
+                                viewMode = viewMode,
+                                hasCustomBackground = hasCustomBackground,
+                                weekCardCompactInfo = weekCardCompactInfo,
+                                hideTimeSlots = hideTimeSlots
+                            )
+                        }
                     }
                 }
             }

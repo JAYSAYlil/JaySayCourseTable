@@ -98,7 +98,16 @@ class ParallelScheduleUiTest {
     }
 
     private fun source() = rule.onNode(hasTestTag("course-card-3-1") and hasAnyAncestor(hasTestTag("schedule-scroll")))
-    private fun startDrag(conflict: Boolean = false) {
+    private fun assertArmed() {
+        tag("resize-preview").assertIsDisplayed()
+        tag("resize-handle-top").assertIsDisplayed()
+        tag("resize-handle-bottom").assertIsDisplayed()
+        tag("armed-bar").assertIsDisplayed()
+    }
+
+    private fun startDrag(conflict: Boolean = false, alreadyArmed: Boolean = false) {
+        if (!alreadyArmed) source().performTouchInput { longClick() }
+        assertArmed()
         val matcher = if (conflict) hasTestTag("course-card-4-3") else
             hasContentDescription(rule.activity.getString(R.string.course_empty_cell_desc, TimeUtils.getDayName(4), 3))
         val target = rule.onNode(matcher and hasAnyAncestor(hasTestTag("schedule-scroll")))
@@ -106,11 +115,157 @@ class ParallelScheduleUiTest {
         val card = source().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         source().performTouchInput {
             down(Offset(center.x, height * 0.25f))
-            advanceEventTime(800)
             moveTo(target - card.topLeft)
         }
         tag("move-slot-4-3-4").assertIsDisplayed()
         tag("move-preview").assertIsDisplayed()
+    }
+
+    private fun dropRight() {
+        val left = tag("schedule-scroll").fetchSemanticsNode().boundsInRoot
+        val right = tag("preview-scroll").fetchSemanticsNode().boundsInRoot
+        val card = source().fetchSemanticsNode().boundsInRoot
+        startDrag()
+        val slot = tag("move-slot-4-3-4").fetchSemanticsNode().boundsInRoot
+        source().performTouchInput {
+            moveTo(slot.center - card.topLeft + right.topLeft - left.topLeft - Offset(0f, slot.height / 4))
+            up()
+        }
+    }
+
+    @Test fun crossPaneMoveAndUndo() {
+        prepareDrag(listOf(moving))
+        dropRight()
+        rule.waitUntil(10_000) { model.state.courses.size == 2 }
+        assertTrue(moving.copy(weeks = listOf(13), dayOfWeek = 4, startPeriod = 3, endPeriod = 4) in model.state.courses)
+        assertTrue(moving.copy(weeks = moving.weeks - 12) in model.state.courses)
+        rule.onNodeWithText(rule.activity.getString(R.string.main_snackbar_action_undo)).performClick()
+        rule.waitUntil(10_000) { model.state.courses == listOf(moving) }
+    }
+
+    @Test fun crossPaneConflictRequiresConfirmation() {
+        val records = listOf(moving, blocker.copy(weeks = listOf(13)))
+        prepareDrag(records)
+        dropRight()
+        rule.onNodeWithText(rule.activity.getString(R.string.dialog_button_back_to_edit)).performClick()
+        assertEquals(records, model.state.courses)
+        dropRight()
+        rule.onNodeWithText(rule.activity.getString(R.string.dialog_button_save_anyway)).performClick()
+        rule.waitUntil(10_000) { model.state.courses.size == 3 }
+        assertTrue(records.last() in model.state.courses)
+    }
+
+    @Test fun secondFingerPagesOnceAndPrimaryDropsThenUndoes() {
+        prepareDrag(listOf(moving))
+        resize(420)
+        startDrag()
+        val area = tag("week-swipe-area")
+        area.performTouchInput {
+            down(1, Offset(width * .85f, center.y))
+            moveTo(1, center)
+            moveTo(1, Offset(width * .15f, center.y))
+            up(1)
+        }
+        rule.mainClock.advanceTimeBy(250)
+        tag("move-slot-4-3-4").assertIsDisplayed()
+        area.performTouchInput { up(0) }
+        rule.waitUntil(10_000) { model.state.currentWeek == 13 && model.state.courses.size == 2 }
+        assertTrue(moving.copy(weeks = listOf(13), dayOfWeek = 4, startPeriod = 3, endPeriod = 4) in model.state.courses)
+        rule.onNodeWithText(rule.activity.getString(R.string.main_snackbar_action_undo)).performClick()
+        rule.waitUntil(10_000) { model.state.courses == listOf(moving) }
+    }
+
+    @Test fun longPressWithJitterKeepsResizeHandlesThroughRelease() {
+        prepareDrag(listOf(moving))
+        val jitter = with(source().fetchSemanticsNode().layoutInfo.density) { 100.dp.toPx() }
+        source().performTouchInput {
+            down(center)
+            advanceEventTime(800)
+            moveTo(center + Offset(0f, jitter))
+        }
+        tag("resize-preview").assertIsDisplayed()
+        tag("move-preview").assertDoesNotExist()
+        tag("resize-handle-top").assertIsDisplayed()
+        tag("resize-handle-bottom").assertIsDisplayed()
+        rule.onNodeWithText(rule.activity.getString(R.string.course_move_or_resize)).assertIsDisplayed()
+        source().performTouchInput { up() }
+        tag("resize-handle-top").assertIsDisplayed()
+        tag("resize-handle-bottom").assertIsDisplayed()
+        rule.onNodeWithText(rule.activity.getString(R.string.resize_range, 1, 2, 2)).assertIsDisplayed()
+    }
+
+    @Test fun topHandleShortensFromStart() {
+        prepareDrag(listOf(moving))
+        source().performTouchInput { longClick() }
+        assertArmed()
+        val row = source().fetchSemanticsNode().boundsInRoot.height / 2
+        tag("resize-handle-top").performTouchInput { swipe(center, center + Offset(0f, row)) }
+        rule.onNodeWithText(rule.activity.getString(R.string.edit_save)).performClick()
+        rule.waitUntil(10_000) { model.state.courses.singleOrNull { 12 in it.weeks }?.startPeriod == 2 }
+    }
+
+    @Test fun resizeTwiceAfterSaveWithoutScrollingOrChangingWeek() {
+        prepareDrag(listOf(moving))
+        val row = source().fetchSemanticsNode().boundsInRoot.height / 2
+        for (end in 3..4) {
+            source().performTouchInput { longClick() }
+            assertArmed()
+            rule.onNodeWithText("拖中间移课 · 拉边调时长").assertIsDisplayed()
+            rule.onNodeWithText("点空白完成", substring = true).assertDoesNotExist()
+            tag("resize-handle-bottom").performTouchInput { swipe(center, center + Offset(0f, row)) }
+            rule.onNodeWithText(rule.activity.getString(R.string.edit_save)).performClick()
+            rule.waitUntil(10_000) {
+                model.state.courses.singleOrNull { 12 in it.weeks }?.endPeriod == end
+            }
+        }
+    }
+
+    @Test fun resizeSelectedThenUndoAndDismissWithBlankTap() {
+        prepareDrag(listOf(moving))
+        for (sign in listOf(1, -1)) {
+            val row = source().fetchSemanticsNode().boundsInRoot.height / 2
+            source().performTouchInput { longClick() }
+            tag("page-COURSE_DETAIL").assertDoesNotExist()
+            tag("resize-handle-top").assertIsDisplayed()
+            tag("resize-handle-bottom").performTouchInput { swipe(center, center + Offset(0f, row * sign)) }
+            rule.onNodeWithText(rule.activity.getString(R.string.course_move_current, 12)).assertIsSelected()
+            rule.onNodeWithText(rule.activity.getString(R.string.edit_save)).performClick()
+            rule.waitUntil(10_000) { model.state.courses.size == 2 }
+            assertEquals(2 + sign, model.state.courses.single { 12 in it.weeks }.endPeriod)
+            rule.onNodeWithText(rule.activity.getString(R.string.main_snackbar_action_undo)).performClick()
+            rule.waitUntil(10_000) { model.state.courses == listOf(moving) }
+        }
+        source().performTouchInput { longClick() }
+        val blank = rule.activity.getString(R.string.course_empty_cell_desc, TimeUtils.getDayName(4), 3)
+        rule.onNode(hasContentDescription(blank) and hasAnyAncestor(hasTestTag("schedule-scroll")))
+            .performTouchInput { click() }
+        tag("resize-handle-top").assertDoesNotExist()
+        rule.onNodeWithText(rule.activity.getString(R.string.edit_title_add)).assertDoesNotExist()
+    }
+
+    @Test fun continuousHoverCanCancelOrDropAfterThreeWeeks() {
+        prepareDrag(listOf(moving))
+        resize(420)
+        repeat(2) { attempt ->
+            startDrag(alreadyArmed = attempt > 0)
+            val area = tag("week-swipe-area")
+            val bounds = area.fetchSemanticsNode().boundsInRoot
+            val slot = tag("move-slot-4-3-4").fetchSemanticsNode().boundsInRoot
+            val target = slot.center - bounds.topLeft - Offset(0f, slot.height / 4)
+            area.performTouchInput { moveTo(Offset(width - 2f, target.y)) }
+            rule.mainClock.advanceTimeBy(2300)
+            area.performTouchInput { moveTo(target) }
+            val label = rule.activity.getString(R.string.course_move_target, TimeUtils.getDayName(4), 3, 4)
+            rule.onNodeWithText(rule.activity.getString(R.string.move_destination, 15, label)).assertIsDisplayed()
+            area.performTouchInput { if (attempt == 0) cancel() else up() }
+            if (attempt == 0) {
+                assertEquals(12, model.state.currentWeek)
+                assertEquals(listOf(moving), model.state.courses)
+            }
+        }
+        rule.waitUntil(10_000) { model.state.courses.size == 2 }
+        assertEquals(listOf(15), model.state.courses.single { it.dayOfWeek == 4 }.weeks)
+        assertEquals(15, model.state.currentWeek)
     }
 
     @Test fun dragShowsTwoPeriodsAndOnlyMovesConfirmedWeek() {
@@ -135,14 +290,20 @@ class ParallelScheduleUiTest {
         prepareDrag(records, mode = ScheduleViewMode.WORK_WEEK)
         source().performTouchInput { longClick() }
         tag("page-COURSE_DETAIL").assertDoesNotExist()
-        startDrag()
+        startDrag(alreadyArmed = true)
         source().performTouchInput { moveTo(Offset(-1000f, center.y)); up() }
         tag("move-preview").assertDoesNotExist()
-        startDrag()
+        startDrag(alreadyArmed = true)
         source().performTouchInput { cancel() }
         tag("move-preview").assertDoesNotExist()
         assertEquals(records, model.state.courses)
         assertEquals(12, model.state.currentWeek)
+        source().performTouchInput { click() }
+        assertArmed()
+        tag("resize-handle-bottom").performTouchInput { click() }
+        assertArmed()
+        tag("armed-bar").performTouchInput { click() }
+        tag("resize-preview").assertDoesNotExist()
         source().performTouchInput { click() }
         tag("page-COURSE_DETAIL").assertIsDisplayed()
     }
@@ -194,7 +355,7 @@ class ParallelScheduleUiTest {
             activity.setContent {
                 CourseTableScreen(listOf(moving), 12, {}, { error("click") }, {},
                     viewMode = ScheduleViewMode.WEEK, onViewModeChange = {}, focusedDay = 3,
-                    onFocusedDayChange = {}, readOnlyMessage = "Read only", onCourseMove = { error("move") })
+                    onFocusedDayChange = {}, readOnlyMessage = "Read only", onCourseMove = { _, _, _ -> error("move") })
             }
         }
         source().performTouchInput { longClick() }
@@ -202,11 +363,47 @@ class ParallelScheduleUiTest {
         tag("move-preview").assertDoesNotExist()
     }
 
-    @Test fun shortSwipesStillPageAndScrollAndPreviewCannotMove() {
+    @Test fun previewMovesBackToLeftAndUndoes() {
         prepareDrag(listOf(moving))
-        tag("preview-course-card-3-1").performTouchInput { longClick() }
-        tag("move-preview").assertDoesNotExist()
-        if (rule.onAllNodesWithTag("page-COURSE_DETAIL").fetchSemanticsNodes().isNotEmpty()) back()
+        val target = rule.onNode(hasContentDescription(rule.activity.getString(
+            R.string.course_empty_cell_desc, TimeUtils.getDayName(4), 3)) and hasAnyAncestor(hasTestTag("schedule-scroll")))
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot.center
+        val right = tag("preview-course-card-3-1")
+        val card = right.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        right.performTouchInput { longClick() }
+        assertArmed()
+        right.performTouchInput {
+            down(Offset(center.x, height * 0.25f))
+            moveTo(target - card.topLeft)
+            up()
+        }
+        rule.waitUntil(10_000) { model.state.courses.size == 2 }
+        assertEquals(12, model.state.currentWeek)
+        assertTrue(moving.copy(weeks = moving.weeks - 13) in model.state.courses)
+        assertTrue(moving.copy(weeks = listOf(12), dayOfWeek = 4, startPeriod = 3, endPeriod = 4) in model.state.courses)
+        rule.onNodeWithText(rule.activity.getString(R.string.main_snackbar_action_undo)).performClick()
+        rule.waitUntil(10_000) { model.state.courses == listOf(moving) }
+    }
+
+    @Test fun previewResizeOnlyWeekThirteenAndUndo() {
+        prepareDrag(listOf(moving))
+        val right = tag("preview-course-card-3-1")
+        val row = right.fetchSemanticsNode().boundsInRoot.height / 2
+        right.performTouchInput { longClick() }
+        tag("page-COURSE_DETAIL").assertDoesNotExist()
+        tag("resize-handle-bottom").performTouchInput { swipe(center, center + Offset(0f, row)) }
+        rule.onNodeWithText(rule.activity.getString(R.string.course_move_current, 13)).assertIsSelected()
+        rule.onNodeWithText(rule.activity.getString(R.string.edit_save)).performClick()
+        rule.waitUntil(10_000) { model.state.courses.size == 2 }
+        assertEquals(12, model.state.currentWeek)
+        assertTrue(moving.copy(weeks = moving.weeks - 13) in model.state.courses)
+        assertTrue(moving.copy(weeks = listOf(13), endPeriod = 3) in model.state.courses)
+        rule.onNodeWithText(rule.activity.getString(R.string.main_snackbar_action_undo)).performClick()
+        rule.waitUntil(10_000) { model.state.courses == listOf(moving) }
+    }
+
+    @Test fun shortSwipesStillPageAndScroll() {
+        prepareDrag(listOf(moving))
         tag("week-swipe-area").performTouchInput { swipeLeft() }
         rule.waitUntil(10_000) { model.state.currentWeek == 13 }
         tag("week-swipe-area").performTouchInput { swipeRight() }
@@ -214,6 +411,42 @@ class ParallelScheduleUiTest {
         tag("schedule-scroll").performTouchInput { swipeUp() }
         assertTrue(scroll("schedule-scroll") > 0f)
         assertEquals(listOf(moving), model.state.courses)
+    }
+
+    @Test fun repeatedNavigationAndTodayStaySettled() {
+        val next = rule.onNodeWithContentDescription(rule.activity.getString(R.string.course_next_week))
+        val today = rule.onNodeWithContentDescription(rule.activity.getString(R.string.overview_locate_today))
+        today.performClick()
+        tag("week-navigation").assertIsSelected()
+        rule.onNodeWithText("· 本周", substring = true).assertDoesNotExist()
+        rule.mainClock.autoAdvance = false
+        try {
+            for (week in 2..5) {
+                next.performClick()
+                rule.mainClock.advanceTimeBy(64)
+                assertEquals(week, model.state.currentWeek)
+                tag("week-navigation").assertIsNotSelected()
+            }
+            today.performClick()
+            rule.mainClock.advanceTimeBy(64)
+            assertEquals(1, model.state.currentWeek)
+        } finally {
+            rule.mainClock.autoAdvance = true
+        }
+        rule.waitForIdle()
+        assertEquals(1, model.state.currentWeek)
+        tag("week-navigation").assertIsSelected()
+        assertAligned()
+    }
+
+    @Test fun circularModeButtonSwitchesToMonth() {
+        val button = tag("view-mode-button")
+        val bounds = button.fetchSemanticsNode().boundsInRoot
+        assertEquals(bounds.width, bounds.height, 0.01f)
+        button.performClick()
+        tag("view-mode-month").performClick()
+        rule.waitForIdle()
+        assertEquals(ScheduleViewMode.MONTH, model.state.activeTable.viewMode)
     }
 
     private fun assertAligned() {

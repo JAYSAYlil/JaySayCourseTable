@@ -1,5 +1,6 @@
 package com.jaysay.coursetable.ui.screen
 
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -218,7 +219,17 @@ internal fun WeekPreview.Overview(dark: Boolean) {
 }
 
 @Composable
-internal fun WeekPreview.Navigation(navigationHeight: Dp, dark: Boolean) {
+internal fun WeekPreview.Navigation(navigationHeight: Dp, dark: Boolean, todayWeek: Int, pressDirection: Float) {
+    val highlighted = week == todayWeek
+    val scheme = MaterialTheme.colorScheme
+    val background = androidx.compose.animation.animateColorAsState(
+        if (highlighted) scheme.primaryContainer.copy(alpha = if (dark) 0.92f else 0.88f)
+        else scheme.surfaceVariant.copy(alpha = if (dark) 0.76f else 0.62f)
+    )
+    val outline = androidx.compose.animation.animateColorAsState(
+        if (highlighted) scheme.primary.copy(alpha = if (dark) 0.62f else 0.36f)
+        else scheme.outlineVariant.copy(alpha = 0.72f)
+    )
     val courseCount = entries.size
     val capsuleSummary = when {
         status.suspended && status.label != null -> stringResource(R.string.course_week_label_suspended, status.label)
@@ -235,45 +246,24 @@ internal fun WeekPreview.Navigation(navigationHeight: Dp, dark: Boolean) {
         modifier = Modifier
             .fillMaxWidth()
             .height(navigationHeight)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = NavigationBottomPadding),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Surface(
-            modifier = Modifier.weight(1f).fillMaxHeight().testTag("preview-week-navigation"),
-            shape = AppShapes.medium,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (dark) 0.76f else 0.62f),
-            border = BorderStroke(
-                0.75.dp,
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
-            )
+            modifier = Modifier.weight(1f).fillMaxHeight().testTag("preview-week-navigation")
+                .capsuleMotion(week, highlighted, pressDirection),
+            shape = CircleShape,
+            color = background.value,
+            border = BorderStroke(0.75.dp, outline.value)
         ) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = stringResource(R.string.course_week_number, week),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = capsuleSummary,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            PeriodTitle(Modifier.fillMaxSize().padding(horizontal = 12.dp), ScheduleViewMode.WEEK,
+                week, stringResource(R.string.course_week_number, week), capsuleSummary,
+                MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary)
         }
         Surface(
             modifier = Modifier.width(70.dp).fillMaxHeight().testTag("preview-dates"),
-            shape = AppShapes.medium,
+            shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (dark) 0.70f else 0.54f),
             border = BorderStroke(
                 0.75.dp,

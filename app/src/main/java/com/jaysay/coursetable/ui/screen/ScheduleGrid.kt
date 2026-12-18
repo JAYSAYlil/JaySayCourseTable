@@ -191,7 +191,7 @@ internal fun TableGrid(
     useHero: Boolean = true,
     drag: WeekDrag? = null
 ) {
-    val weekDrag = drag?.takeIf { !preview && (viewMode == ScheduleViewMode.WEEK || viewMode == ScheduleViewMode.WORK_WEEK) }
+    val weekDrag = drag?.takeIf { viewMode == ScheduleViewMode.WEEK || viewMode == ScheduleViewMode.WORK_WEEK }
     val sections = remember(periodTimes) { buildSections(periodTimes) }
     val offsets = remember(periodTimes, cellHeight) { buildPeriodOffsets(periodTimes, cellHeight) }
     fun offsetFor(period: Int): Dp = offsets.getOrElse(period - 1) {
@@ -221,8 +221,9 @@ internal fun TableGrid(
         // 替代旧版“按课程名字符总数缩小字体”的估算方式。
         val columnWidth = (maxWidth - timeWidth) / visibleDays.size.coerceAtLeast(1)
     val geometry = remember(visibleDays) { GridGeometry() }
+    drag?.RegisterGrid(preview, currentWeek, geometry, offsets, cellHeight)
     Row(modifier = Modifier.fillMaxWidth().background(gridBackground).onGloballyPositioned { coordinates ->
-        geometry.grid = coordinates
+        geometry.recordGrid(coordinates)
     }) {
         // 在组合上下文取色，供 Canvas 绘制闭包使用（DrawScope 不能访问 @Composable 属性）。
         val gridPrimary = MaterialTheme.colorScheme.primary
@@ -399,7 +400,7 @@ internal fun TableGrid(
                         val endMinute = periodTimes.getOrNull(end - 1)?.end?.let(TimeUtils::parseMinuteOfDay)
                         CourseCard(
                             course = course,
-                            dragModifier = weekDrag?.run { Modifier.cardInput(entry, offsets, cellHeight, geometry) } ?: Modifier,
+                            dragModifier = weekDrag?.run { Modifier.cardInput(entry, currentWeek, cardColor, viewMode, hasCustomBackground, dark, columnWidth, weekCardCompactInfo) } ?: Modifier,
                             modifier = Modifier.fillMaxWidth().height(bottom - y).offset(y = y).padding(1.dp),
                             background = cardColor,
                             isCurrentProvider = {
@@ -439,7 +440,6 @@ internal fun TableGrid(
             }
         }
     }
-        weekDrag?.Overlay()
     }
 }
 
@@ -485,7 +485,7 @@ private fun CurrentTimeLineOverlay(
 }
 
 @Composable
-private fun CourseCard(
+internal fun CourseCard(
     course: Course,
     modifier: Modifier,
     dragModifier: Modifier,
@@ -606,6 +606,7 @@ private fun CourseCard(
     val rootView = LocalView.current
     Box(
         modifier = modifier
+            .then(dragModifier)
             .testTag((if (preview) "preview-" else "") + "course-card-${course.dayOfWeek}-${course.startPeriod}")
             .semantics { this.selected = selected }
             .onGloballyPositioned { coords ->
@@ -641,7 +642,6 @@ private fun CourseCard(
                 if (useHero) HeroRegistry.beginForward(course.seriesKey)
                 onClick()
             }
-            .then(dragModifier)
             .semantics { contentDescription = description }
             .padding(contentPadding),
         contentAlignment = Alignment.TopStart
