@@ -150,6 +150,8 @@ fun AppDropdownMenu(expanded: Boolean, onDismissRequest: () -> Unit, modifier: M
     shadowElevation: Dp = 12.dp,
     border: BorderStroke? = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
     transformOrigin: TransformOrigin = TransformOrigin(1f, 0f),
+    initialScale: Float = 0.90f,
+    rise: Dp = 6.dp,
     content: @Composable ColumnScope.() -> Unit) {
     DropdownMenu(expanded, onDismissRequest, modifier, offset,
         shape = shape, containerColor = containerColor,
@@ -166,9 +168,9 @@ fun AppDropdownMenu(expanded: Boolean, onDismissRequest: () -> Unit, modifier: M
         }
         Column(Modifier.graphicsLayer {
             this.transformOrigin = transformOrigin
-            scaleX = 0.90f + 0.10f * progress.value
+            scaleX = initialScale + (1f - initialScale) * progress.value
             scaleY = scaleX
-            translationY = 6.dp.toPx() * (progress.value - 1f)
+            translationY = rise.toPx() * (progress.value - 1f)
             alpha = opacity.value
         }, content = content)
     }

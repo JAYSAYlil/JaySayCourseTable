@@ -1,10 +1,22 @@
 package com.jaysay.coursetable.ui.screen
 
-import android.os.SystemClock
 import android.view.HapticFeedbackConstants
+import com.jaysay.coursetable.data.model.ScheduleViewMode
+import com.jaysay.coursetable.ui.theme.AppShapes
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.foundation.shape.CircleShape
+import kotlin.math.abs
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -17,8 +29,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -39,21 +52,43 @@ import kotlinx.coroutines.delay
 internal data class DayColumn(val day: Int, val left: Float, val right: Float)
 
 internal data class MoveSlot(val day: Int, val start: Int, val end: Int, val bounds: Rect) {
-    fun move(course: Course): Course? {
-        if (course.dayOfWeek == day && course.startPeriod == start && course.endPeriod == end) return null
+    fun move(course: Course, crossWeek: Boolean = false): Course? {
+        if (!crossWeek && course.dayOfWeek == day && course.startPeriod == start && course.endPeriod == end) return null
         return course.withStableSeriesId().copy(dayOfWeek = day, startPeriod = start, endPeriod = end)
     }
+}
+
+internal enum class ArmedRegion { TOP, BOTTOM, BODY, OUTSIDE }
+
+internal fun hitArmedRegion(p: Offset, card: Rect, topY: Float, bottomY: Float, density: Float): ArmedRegion {
+    if (abs(p.x - card.center.x) <= maxOf(card.width / 2, 26 * density)) {
+        val inner = minOf(20 * density, card.height * .24f)
+        val top = p.y in (topY - 24 * density)..(topY + inner)
+        val bottom = p.y in (bottomY - inner)..(bottomY + 24 * density)
+        if (top && (!bottom || p.y <= (topY + bottomY) / 2)) return ArmedRegion.TOP
+        if (bottom) return ArmedRegion.BOTTOM
+    }
+    return if (card.contains(p)) ArmedRegion.BODY else ArmedRegion.OUTSIDE
+}
+
+private suspend fun AwaitPointerEventScope.consumeUntilReleased() {
+    do {
+        val event = awaitPointerEvent(PointerEventPass.Initial)
+        event.changes.forEach { it.consume() }
+    } while (event.changes.any { it.pressed })
 }
 
 internal fun resolveSlot(
     pointer: Offset, viewport: Rect, scroll: Float, columns: Collection<DayColumn>,
     tops: List<Float>, height: Float, span: Int
 ): MoveSlot? {
-    if (!viewport.contains(pointer) || span < 1) return null
-    val column = columns.firstOrNull { pointer.x >= it.left && pointer.x < it.right } ?: return null
-    val contentY = pointer.y + scroll
-    val index = tops.indexOfFirst { contentY >= it && contentY < it + height }
-    if (index < 0 || span > tops.size - index) return null
+    if (span !in 1..tops.size || columns.isEmpty() ||
+        pointer.x !in viewport.left..viewport.right ||
+        pointer.y !in viewport.top - height / 4..viewport.bottom + height / 4 ||
+        pointer.x !in columns.minOf { it.left }..columns.maxOf { it.right }) return null
+    val column = columns.firstOrNull { pointer.x > it.left && pointer.x < it.right }
+        ?: columns.minBy { abs(pointer.x - (it.left + it.right) / 2) }
+    val index = (0..tops.size - span).minBy { abs(tops[it] - (pointer.y + scroll)) }
     return MoveSlot(column.day, index + 1, index + span,
         Rect(column.left, tops[index], column.right, tops[index + span - 1] + height))
 }
@@ -64,115 +99,339 @@ internal fun moveBlockReason(readOnly: Boolean, makeup: Boolean): Int? = when {
     else -> null
 }
 
-private data class DragPreview(val course: Course, val point: Offset, val visible: Rect, val slot: MoveSlot?)
+internal fun edgeDirection(p: Offset, area: Rect, band: Float, week: Int, total: Int) = when {
+    !area.contains(p) -> 0
+    p.x < area.left + band && week > 1 -> -1
+    p.x >= area.right - band && week < total -> 1
+    else -> 0
+}
 
 internal class GridGeometry {
-    var grid: LayoutCoordinates? = null
-    val columns = mutableMapOf<Int, DayColumn>()
-
-    fun visibleArea(): Rect? {
-        val layout = grid?.takeIf { it.isAttached } ?: return null
-        val window = layout.boundsInWindow()
-        return Rect(layout.windowToLocal(window.topLeft), layout.windowToLocal(window.bottomRight))
+    // A slide reuses LayoutCoordinates. Observe the position too, even with a stationary finger.
+    private var placement by mutableStateOf<Pair<LayoutCoordinates, Offset>?>(null)
+    val grid get() = placement?.first
+    fun recordGrid(coordinates: LayoutCoordinates) {
+        placement = coordinates to coordinates.positionInRoot()
     }
 
+    val columns = mutableMapOf<Int, DayColumn>()
     fun recordColumn(day: Int, coordinates: LayoutCoordinates) {
         val left = coordinates.positionInParent().x
         columns[day] = DayColumn(day, left, left + coordinates.size.width)
     }
 }
 
-internal class WeekDrag(private val readOnly: Boolean, private val onMove: (Course) -> Unit) {
-    private var preview by mutableStateOf<DragPreview?>(null)
-    private var hint by mutableStateOf<Pair<Int, Float>?>(null)
-    private var lastLongPressEndedAt = 0L
-    val active by derivedStateOf { preview != null }
+internal data class DropGrid(val week: Int, val bounds: Rect, val columns: Collection<DayColumn>,
+                             val visible: Rect = bounds)
 
-    fun shouldSuppressClick(): Boolean =
-        active || (SystemClock.uptimeMillis() - lastLongPressEndedAt) < 220L
+internal fun resolveDrop(point: Offset, grids: List<DropGrid>, tops: List<Float>, height: Float, span: Int,
+                         grabOffset: Offset = Offset.Zero, cardWidth: Float = 0f): Pair<Int, MoveSlot>? {
+    val leftTop = point - grabOffset
+    val cardCenterX = leftTop.x + cardWidth / 2
+    return grids.firstNotNullOfOrNull { grid ->
+        if (grid.columns.isEmpty()) return@firstNotNullOfOrNull null
+        val left = maxOf(grid.visible.left, grid.bounds.left + grid.columns.minOf { it.left })
+        val right = minOf(grid.visible.right, grid.bounds.left + grid.columns.maxOf { it.right })
+        val probeX = when {
+            cardCenterX in left..right -> cardCenterX
+            point.x in left..right -> point.x
+            else -> return@firstNotNullOfOrNull null
+        }
+        val slot = resolveSlot(Offset(probeX, point.y), grid.visible, -grabOffset.y - grid.bounds.top,
+            grid.columns.map { DayColumn(it.day, it.left + grid.bounds.left, it.right + grid.bounds.left) },
+            tops, height, span) ?: return@firstNotNullOfOrNull null
+        grid.week to slot.copy(bounds = slot.bounds.translate(Offset(0f, grid.bounds.top)))
+    }
+}
+
+internal fun resizeCourse(course: Course, top: Boolean, delta: Float, tops: List<Float>): Course? {
+    if (course.startPeriod !in 1..course.endPeriod || course.endPeriod > tops.size) return null
+    val range = if (top) 1..course.endPeriod else course.startPeriod..tops.size
+    val target = tops[(if (top) course.startPeriod else course.endPeriod) - 1] + delta
+    val period = range.minBy { abs(tops[it - 1] - target) }
+    return MoveSlot(course.dayOfWeek, if (top) period else course.startPeriod,
+        if (top) course.endPeriod else period, Rect.Zero).move(course)
+}
+
+private enum class GridSlot { PRIMARY, PREVIEW }
+
+private data class CardInfo(val originWeek: Int, val entry: ResolvedDateCourse, val color: Color, val mode: ScheduleViewMode,
+                            val custom: Boolean, val dark: Boolean, val width: Dp, val compact: Boolean)
+
+internal class WeekDrag {
+    private var readOnly = true
+    private var source = 1
+    private var total = 1
+    private lateinit var onMove: (Course, Int, Int) -> Unit
+    private var session by mutableIntStateOf(0)
+
+    fun sync(readOnly: Boolean, source: Int, total: Int, onMove: (Course, Int, Int) -> Unit) {
+        if (this.source != source && !active) week = source
+        this.source = source
+        this.total = total
+        this.readOnly = readOnly
+        this.onMove = onMove
+    }
+
+    // Unchanged layouts may never report their coordinates again.
+    fun resetInteraction() {
+        if (active || armed || tracking) session++
+        selected = null
+        held = null
+        resized = null
+        tracking = false
+        moved = false
+        auxiliary = false
+        hint = null
+        week = source
+    }
+
+    private var host by mutableStateOf<LayoutCoordinates?>(null)
+    private val cards = mutableMapOf<LayoutCoordinates, CardInfo>()
+    private val grids = mutableStateMapOf<GridSlot, Pair<Int, GridGeometry>>()
+    private var held by mutableStateOf<CardInfo?>(null)
+    private var selected by mutableStateOf<CardInfo?>(null)
+    private var resized by mutableStateOf<Course?>(null)
+    private var original = Rect.Zero
+    private var grabOffset = Offset.Zero
+    private var moved by mutableStateOf(false)
+    private var auxiliary by mutableStateOf(false)
+    private var point by mutableStateOf(Offset.Zero)
+    private var hint by mutableStateOf<Int?>(null)
+    var week by mutableIntStateOf(source)
+        private set
+    val active get() = held != null
+    private var tops = emptyList<Float>()
+    private var height = 0f
+    private var band = 0f
+    val armed get() = selected != null
+    var tracking = false
+        private set
+
+    fun shouldSuppressClick() = active || selected != null
 
     @Composable
-    fun Modifier.cardInput(entry: ResolvedDateCourse, offsets: List<Dp>, cellHeight: Dp, geometry: GridGeometry): Modifier {
-        val view = LocalView.current
+    fun RegisterGrid(preview: Boolean, week: Int, geometry: GridGeometry, offsets: List<Dp>, cellHeight: Dp) {
         val density = LocalDensity.current
-        val course = entry.course
-        val reason = moveBlockReason(readOnly, entry.isMakeup)
-        val coordinates = remember { mutableStateOf<LayoutCoordinates?>(null) }
-        return onGloballyPositioned { coordinates.value = it }
-            .pointerInput(this@WeekDrag, entry, density, offsets, cellHeight, geometry) {
-                val tops = offsets.dropLast(1).map { it.roundToPx().toFloat() }
-                val height = cellHeight.roundToPx().toFloat()
-                var origin: Offset? = null
-                fun update(position: Offset) {
-                    val layout = geometry.grid?.takeIf { it.isAttached } ?: return
-                    val card = coordinates.value?.takeIf { it.isAttached } ?: return
-                    val point = layout.localPositionOf(card, position)
-                    val visible = geometry.visibleArea() ?: return
-                    val scroll = visible.top
-                    val viewport = visible.translate(0f, -scroll)
-                    val start = origin ?: point.also { origin = it }
-                    val slot = if ((point - start).getDistance() < viewConfiguration.touchSlop) {
-                        val column = geometry.columns[course.dayOfWeek] ?: return
-                        val top = tops.getOrNull(course.startPeriod - 1) ?: return
-                        val bottom = tops.getOrNull(course.endPeriod - 1) ?: return
-                        MoveSlot(column.day, course.startPeriod, course.endPeriod, Rect(column.left, top, column.right, bottom + height))
-                    } else resolveSlot(point - Offset(0f, scroll), viewport, scroll,
-                        geometry.columns.values, tops, height, course.periodSpan)
-                    preview = DragPreview(course, point, visible, slot)
-                }
-                fun finish(save: Boolean) {
-                    if (origin == null) return
-                    lastLongPressEndedAt = SystemClock.uptimeMillis()
-                    val dropped = preview
-                    preview = null
-                    origin = null
-                    if (save && dropped != null && dropped.visible == geometry.visibleArea()) {
-                        dropped.slot?.move(course)?.let(onMove)
+        val slot = if (preview) GridSlot.PREVIEW else GridSlot.PRIMARY
+        DisposableEffect(slot, week, geometry, offsets, cellHeight, density) {
+            with(density) {
+                tops = offsets.dropLast(1).map { it.roundToPx().toFloat() }
+                height = cellHeight.roundToPx().toFloat()
+                band = 12.dp.toPx()
+            }
+            grids[slot] = week to geometry
+            onDispose { if (grids[slot]?.second === geometry) grids.remove(slot) }
+        }
+    }
+
+    @Composable
+    fun Modifier.cardInput(entry: ResolvedDateCourse, cardWeek: Int, color: Color, mode: ScheduleViewMode,
+                           custom: Boolean, dark: Boolean, width: Dp, compact: Boolean): Modifier {
+        val info = CardInfo(cardWeek, entry, color, mode, custom, dark, width, compact)
+        val ref = remember(this@WeekDrag) { arrayOfNulls<LayoutCoordinates>(1) }
+        SideEffect {
+            ref[0]?.takeIf { it.isAttached }?.let { cards[it] = info }
+        }
+        DisposableEffect(ref) {
+            onDispose {
+                ref[0]?.let(cards::remove)
+            }
+        }
+        val activeInfo = held ?: selected
+        val ghost = activeInfo != null && cardWeek == activeInfo.originWeek && activeInfo == info
+        return graphicsLayer { alpha = if (ghost) .26f else 1f }.onGloballyPositioned {
+            ref[0]?.let(cards::remove)
+            ref[0] = it
+            cards[it] = info
+        }
+    }
+
+    fun stepWeek(direction: Int) {
+        if (!tracking || selected == null || week + direction !in 1..total) return
+        held = selected
+        moved = true
+        week += direction
+    }
+
+    private fun handleY(rect: Rect, top: Boolean, visible: Rect, inset: Float): Float {
+        if (visible.height <= 2 * inset) return visible.center.y
+        return (if (top) rect.top else rect.bottom).coerceIn(visible.top + inset, visible.bottom - inset)
+    }
+
+    private fun area(): Rect {
+        val size = host?.takeIf { it.isAttached }?.size ?: return Rect.Zero
+        return Rect(0f, 0f, size.width.toFloat(), size.height.toFloat())
+    }
+    private fun edge() = if (!moved || auxiliary) 0 else edgeDirection(point, area(), band, week, total)
+    private fun drop(): Pair<Int, MoveSlot>? {
+        val layout = host?.takeIf { it.isAttached } ?: return null
+        val moving = held?.entry?.course ?: return null
+        if (!moved) return null
+        val visible = grids.mapNotNull { (slot, registration) ->
+            val (w, geometry) = registration
+            val expected = if (slot == GridSlot.PRIMARY) week else week + 1
+            if (w != expected) return@mapNotNull null
+            val grid = geometry.grid?.takeIf { it.isAttached } ?: return@mapNotNull null
+            val viewport = layout.localBoundingBoxOf(grid)
+            if (viewport.isEmpty) return@mapNotNull null
+            DropGrid(w, layout.localBoundingBoxOf(grid, clipBounds = false), geometry.columns.values, viewport)
+        }
+        return resolveDrop(point, visible, tops, height, moving.periodSpan, grabOffset, original.width)
+    }
+
+    // Capture above the pager so removing the source card cannot cancel the gesture.
+    @Composable
+    fun Modifier.dragInput(): Modifier {
+        val view = LocalView.current
+        return onGloballyPositioned { host = it }.pointerInput(this@WeekDrag, session) {
+            awaitEachGesture {
+                val down = awaitFirstDown(false, PointerEventPass.Initial)
+                val layout = host ?: return@awaitEachGesture
+                val pending = selected
+                val p = down.position
+                if (pending == null) {
+                    val hit = cards.entries.lastOrNull { (card, _) ->
+                        card.isAttached && layout.localBoundingBoxOf(card).contains(p)
+                    } ?: return@awaitEachGesture
+                    val card = hit.key
+                    awaitLongPressInInitial(down) ?: return@awaitEachGesture
+                    if (!card.isAttached || !layout.isAttached) return@awaitEachGesture
+                    val currentInfo = cards[card] ?: return@awaitEachGesture
+                    hint = moveBlockReason(readOnly, currentInfo.entry.isMakeup)
+                    val course = currentInfo.entry.course
+                    if (hint == null && course.startPeriod in 1..course.endPeriod && course.endPeriod <= tops.size) {
+                        original = layout.localBoundingBoxOf(card, clipBounds = false)
+                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        selected = currentInfo
                     }
+                    consumeUntilReleased()
+                    return@awaitEachGesture
                 }
+
+                down.consume()
+                val visible = area()
+                val topY = handleY(original, true, visible, 14.dp.toPx())
+                val bottomY = handleY(original, false, visible, 14.dp.toPx())
+                val base = pending.entry.course
+                when (val region = hitArmedRegion(p, original, topY, bottomY, density)) {
+                    ArmedRegion.OUTSIDE -> {
+                        consumeUntilReleased()
+                        selected = null
+                        return@awaitEachGesture
+                    }
+                    ArmedRegion.TOP, ArmedRegion.BOTTOM -> {
+                        val top = region == ArmedRegion.TOP
+                        try {
+                            while (selected == pending) {
+                                val finger = awaitPointerEvent(PointerEventPass.Initial).changes
+                                    .firstOrNull { it.id == down.id } ?: break
+                                if (finger.isConsumed || selected != pending) break
+                                finger.consume()
+                                val next = resizeCourse(base, top, finger.position.y - p.y, tops)
+                                if (next != resized) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                resized = next
+                                if (!finger.pressed) {
+                                    if (next != null) {
+                                        selected = null
+                                        onMove(next, pending.originWeek, pending.originWeek)
+                                    }
+                                    break
+                                }
+                            }
+                        } finally { resized = null }
+                        return@awaitEachGesture
+                    }
+                    ArmedRegion.BODY -> Unit
+                }
+                grabOffset = p - original.topLeft
+                point = p
+                moved = false
+                tracking = true
+                val dragPointerId = down.id
+                var auxPointerId: PointerId? = null
+                var start = Offset.Zero
+                var flipped = false
                 try {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { position ->
-                            lastLongPressEndedAt = SystemClock.uptimeMillis()
-                            if (reason != null) {
-                                geometry.visibleArea()?.let { hint = reason to it.top }
-                            } else if (!active) {
-                                hint = null
-                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                                update(position)
+                    while (selected == pending) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == dragPointerId } ?: break
+                        if (change.isConsumed || selected != pending) break
+                        for (other in event.changes) {
+                            if (other.id == dragPointerId) continue
+                            other.consume()
+                            if (auxPointerId == null && other.pressed) {
+                                auxPointerId = other.id
+                                auxiliary = true
+                                start = other.position
+                                flipped = false
                             }
-                        },
-                        onDrag = { change, _ ->
-                            if (origin != null) {
-                                change.consume()
-                                update(change.position)
+                            if (other.id != auxPointerId) continue
+                            val d = other.position - start
+                            if (!flipped && abs(d.x) > 36.dp.toPx() && abs(d.x) > abs(d.y)) {
+                                val before = week
+                                stepWeek(if (d.x < 0) 1 else -1)
+                                if (before != week) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                flipped = true
                             }
-                        },
-                        onDragCancel = { finish(false) },
-                        onDragEnd = { finish(true) }
-                    )
+                            if (!other.pressed) {
+                                auxPointerId = null
+                                auxiliary = false
+                            }
+                        }
+                        point = change.position
+                        if (!moved && (point - p).getDistance() > viewConfiguration.touchSlop) {
+                            moved = true
+                            held = pending
+                        }
+                        change.consume()
+                        if (change.pressed) continue
+                        val target = drop()
+                        if (target != null) {
+                            target.second.move(base, target.first != pending.originWeek)?.let {
+                                selected = null
+                                onMove(it, pending.originWeek, target.first)
+                            }
+                        }
+                        break
+                    }
                 } finally {
-                    finish(false)
+                    tracking = false
+                    moved = false
+                    held = null
+                    auxiliary = false
+                    week = source
                 }
             }
+        }
     }
 
     @Composable
     fun Overlay() {
-        hint?.let { (message, top) ->
-            LaunchedEffect(message, top) {
-                delay(3500)
-                hint = null
-            }
-            Snackbar(Modifier.offset { IntOffset(0, top.roundToInt()) }.padding(8.dp)) {
-                Text(stringResource(message))
+        hint?.let { message ->
+            LaunchedEffect(message) { delay(3500); hint = null }
+            Snackbar(Modifier.padding(8.dp)) { Text(stringResource(message)) }
+        }
+        BackHandler(armed) { selected = null; held = null; resized = null; week = source }
+        val info = held ?: selected ?: return
+        val moving = resized ?: info.entry.course
+        val view = LocalView.current
+        val direction = if (active) edge() else 0
+        LaunchedEffect(direction, moving) {
+            if (direction == 0) return@LaunchedEffect
+            delay(550)
+            while (active && edge() == direction) {
+                stepWeek(direction)
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                delay(750)
             }
         }
-        val drag = preview ?: return
-        val slot = drag.slot
+        val lifting = active && moved
+        val destination = if (lifting) drop() else null
+        val slot = destination?.second
         val colors = MaterialTheme.colorScheme
         val density = LocalDensity.current
-        val shape = MaterialTheme.shapes.small
+        val shape = if (info.mode == ScheduleViewMode.WEEK) AppShapes.small else AppShapes.input
         if (slot != null) with(density) {
             Box(Modifier.offset { IntOffset(slot.bounds.left.roundToInt(), slot.bounds.top.roundToInt()) }
                 .size(slot.bounds.width.toDp(), slot.bounds.height.toDp())
@@ -181,17 +440,81 @@ internal class WeekDrag(private val readOnly: Boolean, private val onMove: (Cour
         }
         val target = if (slot == null) stringResource(R.string.course_move_invalid) else
             stringResource(R.string.course_move_target, TimeUtils.getDayName(slot.day), slot.start, slot.end)
-        val visible = drag.visible
-        Column(Modifier.offset {
-            val width = 196.dp.toPx().coerceAtMost(visible.width)
-            val top = if (drag.point.y - visible.top > 110.dp.toPx()) drag.point.y - 104.dp.toPx()
-                else drag.point.y + 16.dp.toPx()
-            IntOffset((drag.point.x - width / 2).coerceIn(visible.left, maxOf(visible.left, visible.right - width)).roundToInt(),
-                top.coerceIn(visible.top, maxOf(visible.top, visible.bottom - 88.dp.toPx())).roundToInt())
-        }.width(196.dp).background(colors.inverseSurface, shape).padding(10.dp).testTag("move-preview")) {
-            Text(drag.course.courseName, color = colors.inverseOnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(target, color = colors.inverseOnSurface, style = MaterialTheme.typography.labelLarge)
+        val visible = area()
+        if (direction != 0) {
+            Box(Modifier.offset { IntOffset(if (direction < 0) 0 else visible.width.roundToInt() - 8.dp.roundToPx(), 0) }
+                .width(8.dp).fillMaxHeight().background(colors.primary.copy(alpha = .45f)))
         }
+        val base = info.entry.course
+        val periods = 1..tops.size
+        val rect = if (lifting) Rect(point - grabOffset, original.size)
+        else if (active) original
+        else if (moving.startPeriod !in periods || moving.endPeriod !in periods ||
+            base.startPeriod !in periods || base.endPeriod !in periods) original
+        else original.copy(
+            top = original.top + (tops[moving.startPeriod - 1] - tops[base.startPeriod - 1]),
+            bottom = original.bottom + (tops[moving.endPeriod - 1] - tops[base.endPeriod - 1]))
+        with(density) {
+            Box(Modifier.offset { IntOffset(rect.left.roundToInt(), rect.top.roundToInt()) }
+                .requiredSize(rect.width.toDp(), rect.height.toDp())
+                .graphicsLayer {
+                    scaleX = if (lifting) 1.04f else 1f
+                    scaleY = scaleX
+                    transformOrigin = TransformOrigin(
+                        grabOffset.x / original.width.coerceAtLeast(1f),
+                        grabOffset.y / original.height.coerceAtLeast(1f)
+                    )
+                    shadowElevation = if (lifting) 10.dp.toPx() else 4.dp.toPx()
+                    this.shape = shape
+                }.testTag(if (lifting) "move-preview" else "resize-preview")) {
+                CourseCard(moving, Modifier.fillMaxSize(),
+                    Modifier, info.color, { false }, info.mode, info.custom, info.dark, info.width, info.compact,
+                    "", false, true, false) {}
+            }
+            if (!lifting) {
+                Box(Modifier.offset { IntOffset(rect.left.roundToInt(), rect.top.roundToInt()) }
+                    .requiredSize(rect.width.toDp(), rect.height.toDp())
+                    .background(colors.primary.copy(alpha = 0.08f), shape)
+                    .border(3.dp, colors.primary, shape))
+            }
+            if (!lifting) for (top in listOf(true, false)) {
+                Box(Modifier.offset {
+                    IntOffset((rect.center.x - 22.dp.toPx()).roundToInt(),
+                        (handleY(rect, top, visible, 14.dp.toPx()) - 20.dp.toPx()).roundToInt())
+                }.size(44.dp, 40.dp).testTag(if (top) "resize-handle-top" else "resize-handle-bottom"),
+                    contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(34.dp, 14.dp).background(colors.primary, CircleShape)
+                        .border(2.dp, colors.surface, CircleShape))
+                }
+            }
+        }
+        if (!lifting) {
+            Column(Modifier.offset {
+                val w = 184.dp.toPx()
+                val y = if (rect.top >= 82.dp.toPx()) rect.top - 82.dp.toPx() else rect.bottom + 26.dp.toPx()
+                IntOffset((rect.center.x - w / 2).coerceIn(0f, maxOf(0f, visible.width - w)).roundToInt(),
+                    y.coerceIn(0f, maxOf(0f, visible.height - 56.dp.toPx())).roundToInt())
+            }.width(184.dp).testTag("armed-bar").background(colors.inverseSurface, CircleShape)
+                .padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(stringResource(R.string.resize_range, moving.startPeriod, moving.endPeriod, moving.periodSpan),
+                    color = colors.inverseOnSurface, style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(R.string.course_move_or_resize),
+                    color = colors.inverseOnSurface, style = MaterialTheme.typography.labelSmall)
+            }
+            return
+        }
+        Text(when {
+            direction != 0 -> stringResource(if (direction < 0) R.string.move_prev else R.string.move_next, week + direction)
+            destination != null && destination.first != info.originWeek -> stringResource(R.string.move_destination, destination.first, target)
+            else -> target
+        }, Modifier.offset {
+            val w = 184.dp.toPx()
+            val y = if (rect.top > 52.dp.toPx()) rect.top - 52.dp.toPx() else rect.bottom + 12.dp.toPx()
+            IntOffset((rect.center.x - w / 2).coerceIn(0f, maxOf(0f, visible.width - w)).roundToInt(),
+                y.coerceIn(0f, maxOf(0f, visible.height - 40.dp.toPx())).roundToInt())
+        }.width(184.dp).background(colors.inverseSurface, CircleShape).padding(8.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            color = colors.inverseOnSurface, style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -220,4 +543,27 @@ internal fun MoveScopeDialog(course: Course, week: Int, onDismiss: () -> Unit, o
         },
         confirmButton = { TextButton(onClick = { onConfirm(scope) }) { Text(stringResource(R.string.edit_save)) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.dialog_button_cancel)) } })
+}
+
+// 只在 Initial 观察，避免卡片 clickable 消费按下事件后误取消长按。
+private suspend fun AwaitPointerEventScope.awaitLongPressInInitial(
+    down: PointerInputChange
+): PointerInputChange? {
+    var latest = down
+    val slop = viewConfiguration.touchSlop
+    try {
+        withTimeout(viewConfiguration.longPressTimeoutMillis) {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: return@withTimeout null
+                if (!change.pressed) return@withTimeout null
+                if ((change.position - down.position).getDistance() > slop) return@withTimeout null
+                if (event.changes.count { it.pressed } > 1) return@withTimeout null
+                latest = change
+            }
+        }
+    } catch (_: PointerEventTimeoutCancellationException) {
+        return latest
+    }
+    return null
 }

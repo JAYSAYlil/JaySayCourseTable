@@ -249,7 +249,7 @@ class MainActivity : ComponentActivity() {
             val state = model.state
             val changeContext = remember(state.activeTableIndex, state.activeTable, state.currentWeek, state.isReadOnly) { Any() }
             var pendingConflictChange by remember(changeContext) { mutableStateOf<PendingConflictChange?>(null) }
-            var pendingMove by remember(changeContext) { mutableStateOf<Course?>(null) }
+            var pendingMove by remember(changeContext) { mutableStateOf<Pair<Course, Int>?>(null) }
             var showPasteImportDialog by rememberSaveable { mutableStateOf(false) }
             var showEncryptedExportDialog by rememberSaveable { mutableStateOf(false) }
             var scheduleFocusedDay by rememberSaveable { mutableIntStateOf(today.dayOfWeek.value) }
@@ -450,15 +450,14 @@ class MainActivity : ComponentActivity() {
                 BackHandler(enabled = !editing && currentScreen().backDestination(detailOrigin(), calendarOrigin()) != null) {
                     navigateBack()
                 }
-                val runAfterConflictCheck: (Course, List<Course>, () -> Unit) -> Unit =
-                    { candidate, comparisonCourses, action ->
-                        val conflicts = CourseImportAnalyzer.findConflicts(comparisonCourses, candidate)
-                        if (conflicts.isEmpty()) {
-                            action()
-                        } else {
-                            pendingConflictChange = PendingConflictChange(candidate.courseName, conflicts, action)
-                        }
+                fun runAfterConflictCheck(candidate: Course, comparisonCourses: List<Course>, includeIdentical: Boolean = false, action: () -> Unit) {
+                    val conflicts = CourseImportAnalyzer.findConflicts(comparisonCourses, candidate, includeIdentical = includeIdentical)
+                    if (conflicts.isEmpty()) {
+                        action()
+                    } else {
+                        pendingConflictChange = PendingConflictChange(candidate.courseName, conflicts, action)
                     }
+                }
                 val locateToday: () -> Unit = {
                     scheduleFocusedDay = today.dayOfWeek.value
                     model.locateToday()
@@ -559,10 +558,11 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                fun submitChange(edited: Course, week: Int, scope: CourseEditScope, fromEditor: Boolean) {
+                fun submitChange(edited: Course, week: Int, scope: CourseEditScope, fromEditor: Boolean, dualGrid: Boolean = false) {
                     val previous = state.courses
                     val change = CourseChange(previous, week, edited, scope)
-                    runAfterConflictCheck(change.candidate, change.comparison) {
+                    val crossWeek = !fromEditor && week !in change.candidate.weeks
+                    runAfterConflictCheck(change.candidate, change.comparison, crossWeek) {
                         val current = model.state
                         if (!current.isReadOnly && current.activeTableIndex == state.activeTableIndex &&
                             current.activeTable == activeTable && current.currentWeek == state.currentWeek) {
@@ -571,7 +571,16 @@ class MainActivity : ComponentActivity() {
                                 check(courses == previous) { getString(R.string.course_move_stale) }
                                 change.applyTo(courses)
                             }, onComplete = {
-                                if (fromEditor || selectedCourseSeriesKey == saved.seriesKey && selectedCourseOccurrenceWeek in saved.weeks) {
+                                if (crossWeek) {
+                                    val targetWeek = saved.weeks.single()
+                                    val currentWeek = model.state.currentWeek
+                                    val lastVisibleWeek = if (dualGrid) currentWeek + 1 else currentWeek
+                                    if (targetWeek !in currentWeek..lastVisibleWeek) model.setWeek(targetWeek)
+                                }
+                                if (crossWeek && selectedCourseSeriesKey == saved.seriesKey && selectedCourseOccurrenceWeek == week && makeupId == null) {
+                                    selectedCourseOccurrenceWeek = saved.weeks.single()
+                                    selectedCourseOccurrenceKey = saved.uniqueKey
+                                } else if (fromEditor || !crossWeek && selectedCourseSeriesKey == saved.seriesKey && selectedCourseOccurrenceWeek in saved.weeks) {
                                     if (fromEditor) selectedCourseOccurrenceWeek = change.week.takeIf { it in saved.weeks }
                                         ?: saved.weeks.firstOrNull() ?: change.week
                                     selectedCourseOccurrenceKey = saved.uniqueKey
@@ -579,16 +588,17 @@ class MainActivity : ComponentActivity() {
                                 showEditDialog = false
                                 editingSeriesKey = null
                                 offerUndo(CourseSeriesUndo.capture(previous, model.state.courses, saved.seriesKey),
-                                    getString(R.string.main_snackbar_course_updated, saved.courseName))
+                                    if (crossWeek) getString(R.string.move_saved, saved.courseName, week, saved.weeks.single())
+                                    else getString(R.string.main_snackbar_course_updated, saved.courseName))
                             }, onError = ::showSaveError)
                         }
                     }
                 }
 
-                pendingMove?.let { moved ->
-                    MoveScopeDialog(moved, state.currentWeek, onDismiss = { pendingMove = null }) { scope ->
+                pendingMove?.let { (moved, fromWeek) ->
+                    MoveScopeDialog(moved, fromWeek, onDismiss = { pendingMove = null }) { scope ->
                         pendingMove = null
-                        submitChange(moved, state.currentWeek, scope, false)
+                        submitChange(moved, fromWeek, scope, false)
                     }
                 }
 
@@ -651,7 +661,7 @@ class MainActivity : ComponentActivity() {
                                     coroutineScope.launch { snackbarHostState.showSnackbar(getString(R.string.main_snackbar_course_added, c.courseName)) }
                                 }, onError = ::showSaveError)
                             }
-                            runAfterConflictCheck(c, state.courses, saveAction)
+                            runAfterConflictCheck(c, state.courses, action = saveAction)
                         }, onDelete = null, onDismiss = {
                             showAddDialog = false
                             addCoursePresetDay = 0
@@ -735,11 +745,13 @@ class MainActivity : ComponentActivity() {
                                 onCourseClick = { openCourseDetail(it, Screen.MAIN, null) },
                                 onWeekCourseClick = { course, week -> openCourseDetail(course, Screen.MAIN, week) },
                                 moveContext = remember(changeContext, constraints, density, direction) { Any() },
-                                onCourseMove = { course ->
+                                onCourseMove = { course, fromWeek, targetWeek ->
                                     val moved = course.forSeriesEdit(state.courses)
-                                    if (!state.isReadOnly && state.currentWeek in moved.weeks) {
-                                        if (moved.weeks.size > 1) pendingMove = moved
-                                        else submitChange(moved, state.currentWeek, CourseEditScope.CURRENT_WEEK, false)
+                                    if (!state.isReadOnly && fromWeek in moved.weeks) {
+                                        if (targetWeek != fromWeek) {
+                                            submitChange(course.copy(weeks = listOf(targetWeek)), fromWeek, CourseEditScope.CURRENT_WEEK, false, dualGrid)
+                                        } else if (moved.weeks.size > 1) pendingMove = moved to fromWeek
+                                        else submitChange(moved, fromWeek, CourseEditScope.CURRENT_WEEK, false, dualGrid)
                                     }
                                 },
                                 parallel = parallel,

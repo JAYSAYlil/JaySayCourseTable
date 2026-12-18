@@ -81,7 +81,6 @@
     <string name="course_calendar_detail_day_off">"%1$s 天整日停课"</string>
     <string name="course_calendar_detail_cancelled">"%1$s 门课程取消"</string>
     <string name="course_calendar_detail_makeup">"%1$s 项补课"</string>
-    <string name="course_week_today_suffix">" · 本周"</string>
     <string name="detail_assessment_method">"考核方式"</string>
     <string name="detail_back">"返回"</string>
     <string name="detail_class_number">"课序号"</string>
@@ -552,9 +551,15 @@
     <string name="course_move_makeup">补课不能拖动，请前往「学期安排」修改</string>
     <string name="course_move_read_only">当前课表只读，无法移动课程</string>
     <string name="course_move_stale">课表已变化，请重新编辑</string>
-    <string name="course_move_title">移动“%1$s”</string>
+    <string name="course_move_title">调整“%1$s”的上课时间</string>
     <string name="course_move_current">仅本周（第 %1$d 周）</string>
     <string name="course_move_onward">本周及以后（第 %1$d 周起）</string>
     <string name="course_move_all">全部周次</string>
     <string name="main_snackbar_course_updated">已更新 %1$s</string>
+    <string name="move_saved">已将“%1$s”从第 %2$d 周移至第 %3$d 周</string>
+    <string name="move_prev">← 悬停翻到第 %1$d 周</string>
+    <string name="move_next">悬停翻到第 %1$d 周 →</string>
+    <string name="move_destination">第 %1$d 周 · %2$s</string>
+    <string name="course_move_or_resize">拖中间移课 · 拉边调时长</string>
+    <string name="resize_range">第 %1$d–%2$d 节 · 共 %3$d 节</string>
 </resources>

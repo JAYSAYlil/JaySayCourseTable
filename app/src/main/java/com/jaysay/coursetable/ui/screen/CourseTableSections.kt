@@ -141,9 +141,10 @@ internal fun WeekProgressRuler(progress: Float, modifier: Modifier = Modifier) {
     val trackColor = if (dark) Color.White.copy(alpha = 0.14f)
     else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
     val clamped = progress.coerceIn(0f, 1f)
-    Canvas(modifier.height(16.dp)) {
+    Canvas(modifier.height(RulerHeight)) {
         val barHeight = 4.dp.toPx()
-        val barTop = size.height / 2f - barHeight / 2f
+        val centerY = RulerCenter.toPx()
+        val barTop = centerY - barHeight / 2f
         drawRoundRect(
             color = trackColor,
             topLeft = Offset(0f, barTop),
@@ -159,7 +160,7 @@ internal fun WeekProgressRuler(progress: Float, modifier: Modifier = Modifier) {
                 cornerRadius = CornerRadius(barHeight / 2f)
             )
             val headX = (size.width * clamped).coerceIn(barHeight / 2f, size.width - barHeight / 2f)
-            val centerY = size.height / 2f
+
             drawCircle(color = fillStart.copy(alpha = 0.20f), radius = 7.dp.toPx(), center = Offset(headX, centerY))
             drawCircle(color = fillStart, radius = 3.dp.toPx(), center = Offset(headX, centerY))
         }
@@ -376,3 +377,7 @@ private fun EmptyManualButton(onClick: () -> Unit, modifier: Modifier = Modifier
         }
     }
 }
+
+internal val NavigationBottomPadding = 4.dp
+internal val RulerHeight = 20.dp
+internal val RulerCenter = 8.dp

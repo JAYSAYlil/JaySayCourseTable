@@ -1,8 +1,14 @@
 # 开发交接状态
 
-更新时间：2026-12-16
+更新时间：2026-12-18
 
-## 本轮（v3.4.41，公开发布：平行视界双周网格逐行对齐与一体化优化）
+## 本轮（v3.4.50，公开发布：持续待机调时长、双指跨周移课、平板双栏双向自由操作与胶囊导航升级）
+
+- 当前版本：3.4.50 / versionCode 170。
+- 持续待机模式、跨周移课与拉长缩短调时长：在 WeekDrag.kt、ScheduleGrid.kt、CourseTableScreen.kt、MainActivity.kt 与 CourseImportAnalyzer.kt 中重构长按交互为全程运行于 PointerEventPass.Initial 的稳定持续待机态；WeekDrag 改为常驻实例并通过 SideEffect 实时同步卡片信息，彻底根治冷启动与改课保存后立即长按无响应问题。长按震动后锁定待机并常驻上下拉伸手柄与简洁提示（拖中间移课 · 拉边调时长），拉手柄可平滑跨分隔条调整起止节次，拖中部立即浮起本体跟手移动（保留 grabOffset、精准吸附分隔条／边列／末节），支持双指协作横滑或点顶部按钮翻周跨周与最外侧 12dp 边缘悬停翻周；平板双周视图放开右栏起手能力并按 originWeek 独立追踪源周次，实现左右栏双向自由移动、调时长与 170ms 同步滑切，全流程复用统一冲突确认（含跨周同系列同槽位冲突）与撤销链路。
+- 按钮翻周／定位防闪回与苹果风胶囊导航升级：新增 ScheduleNavigation.kt 与 WorkWeekIcon.kt，通过 SyncSchedulePager 显式隔离程序跳转与手滑落定回写并采用临界阻尼动画，彻底解决点击左右翻周与定位今天闪回原周的问题；顶部周／月导航改为 CircleShape 真胶囊（平板右栏配对同步），去掉「· 本周」文字改为整颗胶囊本周／本月高亮平滑过渡，并加入整颗胶囊翻页轻推弹性回弹、回本周确认微弹与箭头按压联动；视图切换按钮改为等高正圆形单图标按钮与气泡弹性弹出菜单，新增居中双竖柱五天图标以区分七天三竖柱图标；调整导航底边距与 WeekProgressRuler 基线实现进度条上下严格等距对称（10dp : 10dp）。
+- 验证与交付：243 项 JVM 单元测试（含新增 ScheduleNavigationTest 与扩充后的 WeekDragTest）全部通过，compileDebugAndroidTestKotlin 通过，Release Lint 0 错误，R8 Release 构建、发布前本地脱敏审计与原兼容升级证书 v2/v3 签名校验通过。签名 APK 位于 交付成品/JaySayCourseTable-v3.4.50-release.apk（2,421,114 字节，SHA-256 CCB6450A193A9550D6C8C12F7837C1AC6E3314C3AD638B659D72ED453265DC09）。经用户上机实测确认后，已通过脱敏检查并公开发布 GitHub Release v3.4.50。
+## 上轮（v3.4.41，公开发布：平行视界双周网格逐行对齐与一体化优化）
 
 - 当前版本：3.4.41 / versionCode 161。
 - 逐行配对一体化排版：在 `CourseTableScreen.kt` 引入 `WeekRow` 配对行结构并与 `NextWeekPane.kt`、`CourseTableSections.kt`、`MainActivity.kt` 协同，使双周网格模式下的顶栏摘要、周次胶囊与日期跨度卡、周进度标尺、校历提示条、星期表头（含通栏 `HorizontalDivider`）和课表网格逐层水平成对对齐；右栏切入详情或设置时保持占位不绘制不拦截语义，左栏尺寸和滚动位置纹丝不动。
