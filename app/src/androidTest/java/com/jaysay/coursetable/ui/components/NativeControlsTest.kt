@@ -20,6 +20,37 @@ import org.junit.Test
 class NativeControlsTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun searchKeepsItsHeightAndCenterWhenTypingAndClearing() {
+        rule.setContent {
+            val density = LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density, 1f)) {
+                JaySayTheme {
+                    var query by remember { mutableStateOf("") }
+                    AppSearchField(
+                        value = query, onValueChange = { query = it },
+                        placeholderText = "搜索设置项", clearContentDescription = "清除搜索",
+                        modifier = Modifier.width(260.dp).testTag("field"), clearButtonTestTag = "clear"
+                    )
+                }
+            }
+        }
+        val field = rule.onNodeWithTag("field")
+        val hint = rule.onNodeWithText("搜索设置项", useUnmergedTree = true)
+        val clear = rule.onNodeWithTag("clear")
+        fun assertCentered(node: SemanticsNodeInteraction) {
+            field.assertHeightIsEqualTo(46.dp)
+            assertEquals(field.fetchSemanticsNode().boundsInRoot.center.y,
+                node.fetchSemanticsNode().boundsInRoot.center.y, 0.5f)
+        }
+        assertCentered(hint)
+        clear.assertDoesNotExist()
+        field.performTextInput("课程")
+        assertCentered(clear)
+        clear.performClick()
+        assertCentered(hint)
+        clear.assertDoesNotExist()
+    }
+
     @Test fun switchRetainsToggleAndDisabledSemantics() {
         var changes = 0
         rule.setContent {

@@ -2,7 +2,6 @@
 
 package com.jaysay.coursetable.ui.components
 import com.jaysay.coursetable.ui.components.AppModalBottomSheet as ModalBottomSheet
-import com.jaysay.coursetable.ui.components.AppTextField as OutlinedTextField
 import com.jaysay.coursetable.ui.components.AppTextButton as TextButton
 import com.jaysay.coursetable.ui.components.AppIconButton as IconButton
 
@@ -27,7 +26,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -37,7 +35,6 @@ import com.jaysay.coursetable.ui.theme.AppSpacing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
@@ -127,24 +124,12 @@ fun ScheduleOverviewBar(
                     // 展开即输入：搜索框出现的第一帧就持有焦点，无需二次点击。
                     val searchFocus = remember { FocusRequester() }
                     LaunchedEffect(Unit) { searchFocus.requestFocus() }
-                    OutlinedTextField(
+                    AppSearchField(
                         value = searchQuery,
                         onValueChange = onSearchQueryChange,
                         modifier = Modifier.weight(1f).focusRequester(searchFocus).testTag("course-search-input"),
-                        placeholder = { Text(stringResource(R.string.overview_search_placeholder), maxLines = 1) },
-                        leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                        trailingIcon = {
-                            AnimatedVisibility(
-                                visible = searchQuery.isNotEmpty(),
-                                enter = fadeIn(Motion.eased(120)) + scaleIn(Motion.snappy(), 0.7f),
-                                exit = fadeOut(Motion.exitEased(90)) + scaleOut(Motion.exitEased(90), 0.7f)
-                            ) {
-                                IconButton(onClick = { onSearchQueryChange("") }) {
-                                    Icon(Icons.Rounded.Clear, stringResource(R.string.overview_clear_search))
-                                }
-                            }
-                        },
-                        singleLine = true
+                        placeholderText = stringResource(R.string.overview_search_placeholder),
+                        clearContentDescription = stringResource(R.string.overview_clear_search)
                     )
                     IconButton(onClick = { onSearchQueryChange(""); searchVisible = false }) {
                         Icon(Icons.Rounded.Close, stringResource(R.string.overview_close_search))

@@ -29,7 +29,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -1001,7 +1001,7 @@ class MainActivity : ComponentActivity() {
                                         title = stringResource(R.string.main_topbar_title_agenda),
                                         navigationIcon = {
                                             IconButton(onClick = navigateBack) {
-                                                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.main_action_back))
+                                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.main_action_back))
                                             }
                                         }
                                     )

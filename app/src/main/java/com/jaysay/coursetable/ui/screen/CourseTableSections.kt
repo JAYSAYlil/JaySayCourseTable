@@ -336,7 +336,7 @@ internal fun ColumnScope.EmptySchedule(
                         EmptyManualButton(onClick = onAddCourseClick, modifier = Modifier.fillMaxWidth(), enabled = !readOnly)
                     }
                 } else {
-                    Row(horizontalArrangement = arrangement) {
+                    Row(horizontalArrangement = arrangement, verticalAlignment = Alignment.CenterVertically) {
                         EmptyImportButton(onClick = onImportClick, enabled = !readOnly)
                         EmptyManualButton(onClick = onAddCourseClick, enabled = !readOnly)
                     }
@@ -349,7 +349,7 @@ internal fun ColumnScope.EmptySchedule(
 @Composable
 private fun EmptyImportButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     Button(onClick = onClick, enabled = enabled, shape = AppShapes.small, modifier = modifier.height(AppSizes.control)) {
-        Icon(Icons.Rounded.FileOpen, null)
+        Icon(Icons.Rounded.FileOpen, null, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(8.dp))
         Text(stringResource(R.string.course_empty_import_button), maxLines = 1)
     }
@@ -371,7 +371,8 @@ private fun EmptyManualButton(onClick: () -> Unit, modifier: Modifier = Modifier
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
-            Icon(Icons.Rounded.AddCircleOutline, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha))
+            Icon(Icons.Rounded.AddCircleOutline, null, modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha))
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.course_empty_manual_button), maxLines = 1, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha))
         }

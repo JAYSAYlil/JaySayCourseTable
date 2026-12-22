@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -92,6 +93,7 @@ fun ImportConfirmScreen(
                 actions = {
                     TextButton(
                         modifier = Modifier.testTag("import-confirm-action"),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
                         onClick = { onConfirm(selectedCourses) },
                         enabled = selectedCourses.isNotEmpty()
                     ) {
@@ -171,7 +173,7 @@ private fun PreviewSummary(
     onClear: () -> Unit
 ) {
     AppPanel(modifier = Modifier.padding(horizontal = AppSpacing.screenH)) {
-        Column(modifier = Modifier.padding(AppSpacing.cardInner)) {
+        Column(Modifier.padding(start = AppSpacing.cardInner, top = AppSpacing.md, end = AppSpacing.cardInner)) {
             Text(
                 stringResource(R.string.import_summary_total, preview.items.size, selectedCount),
                 fontWeight = FontWeight.Bold
@@ -188,11 +190,12 @@ private fun PreviewSummary(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(modifier = Modifier.testTag("import-safe-select"), onClick = onSelectSafe) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically) {
+                TextButton(contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.testTag("import-safe-select"), onClick = onSelectSafe) {
                     Text(stringResource(R.string.import_select_safe))
                 }
-                TextButton(onClick = onClear) { Text(stringResource(R.string.import_clear)) }
+                TextButton(contentPadding = PaddingValues(horizontal = 8.dp), onClick = onClear) { Text(stringResource(R.string.import_clear)) }
             }
         }
     }
@@ -234,14 +237,18 @@ private fun ImportCourseItem(
             .clickable(interactionSource = interaction, indication = null, enabled = selectable) { onSelectedChange(!selected) },
         selected = selected
     ) {
-        Row(modifier = Modifier.padding(AppSpacing.cardInner), verticalAlignment = Alignment.Top) {
+        Row(
+            modifier = Modifier.padding(start = 8.dp, end = AppSpacing.cardInner, top = 6.dp, bottom = AppSpacing.cardInner),
+            verticalAlignment = Alignment.Top
+        ) {
             Checkbox(
                 checked = selected,
                 enabled = selectable,
                 onCheckedChange = { onSelectedChange(it) }
             )
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.width(4.dp))
+            Column(modifier = Modifier.weight(1f).padding(top = 10.dp)) {
+                Row(modifier = Modifier.heightIn(min = 24.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(item.course.courseName, modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.width(8.dp))
                     StatusBadge(item.status)

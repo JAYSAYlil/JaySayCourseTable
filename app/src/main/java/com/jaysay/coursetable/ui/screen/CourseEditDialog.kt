@@ -21,6 +21,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.graphics.graphicsLayer
 import com.jaysay.coursetable.ui.components.ExpandableContent
+import com.jaysay.coursetable.ui.components.AppHairlineDivider
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -318,14 +320,15 @@ fun CourseEditDialog(
                 shape = AppShapes.sheet,
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(
-                    0.8.dp,
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
+                    0.5.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                 )
             ) {
                 Column {
                     // 标题栏
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.screenH, vertical = AppSpacing.md),
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(start = AppSpacing.screenH, end = 8.dp, top = 8.dp, bottom = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -333,7 +336,7 @@ fun CourseEditDialog(
                             style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         IconButton(onClick = requestClose) { Icon(Icons.Rounded.Close, stringResource(R.string.edit_close)) }
                     }
-                    HorizontalDivider()
+                    AppHairlineDivider()
 
                     // 错误提示条
                     val errorText = remember { mutableStateOf("") }
@@ -362,7 +365,7 @@ fun CourseEditDialog(
                             modifier = Modifier.fillMaxWidth().testTag("course-name-input"))
 
                         // 教师 + 教室
-                        Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(value = form.teacher, onValueChange = { form = form.copy(teacher = it) },
                                 label = { Text(stringResource(R.string.edit_label_teacher)) }, singleLine = true,
                                 shape = AppShapes.input, modifier = Modifier.weight(1f))
@@ -406,44 +409,54 @@ fun CourseEditDialog(
 
                         // 节次：与星期一样使用点击选择，避免短输入框与正文控件上下不齐。
                         RequiredLabel(stringResource(R.string.edit_label_period))
-                        Text("开始第 ${form.startPeriod} 节", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            (1..maxPeriods.coerceAtLeast(1)).forEach { period ->
-                                FilterChip(modifier = Modifier.width(48.dp).height(40.dp).testTag("course-start-period-$period"), selected = period == form.startPeriod, onClick = {
-                                    val adjustedEnd = maxOf(form.endPeriod, period)
-                                    form = form.copy(
-                                        startPeriod = period,
-                                        startText = period.toString(),
-                                        endPeriod = adjustedEnd,
-                                        endText = adjustedEnd.toString()
-                                    )
-                                    errorMsg = null
-                                }, label = {
-                                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                        Text(period.toString(), maxLines = 1, softWrap = false, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                                    }
-                                })
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                stringResource(R.string.edit_start_period, form.startPeriod),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                (1..maxPeriods.coerceAtLeast(1)).forEach { period ->
+                                    FilterChip(modifier = Modifier.width(48.dp).height(40.dp).testTag("course-start-period-$period"), selected = period == form.startPeriod, onClick = {
+                                        val adjustedEnd = maxOf(form.endPeriod, period)
+                                        form = form.copy(
+                                            startPeriod = period,
+                                            startText = period.toString(),
+                                            endPeriod = adjustedEnd,
+                                            endText = adjustedEnd.toString()
+                                        )
+                                        errorMsg = null
+                                    }, label = {
+                                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                            Text(period.toString(), maxLines = 1, softWrap = false, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                        }
+                                    })
+                                }
                             }
                         }
-                        Text("结束第 ${form.endPeriod} 节", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            (1..maxPeriods.coerceAtLeast(1)).forEach { period ->
-                                FilterChip(modifier = Modifier.width(48.dp).height(40.dp).testTag("course-end-period-$period"), selected = period == form.endPeriod, onClick = {
-                                    val adjustedStart = minOf(form.startPeriod, period)
-                                    form = form.copy(
-                                        startPeriod = adjustedStart,
-                                        startText = adjustedStart.toString(),
-                                        endPeriod = period,
-                                        endText = period.toString()
-                                    )
-                                    errorMsg = null
-                                }, label = {
-                                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                        Text(period.toString(), maxLines = 1, softWrap = false, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                                    }
-                                })
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                stringResource(R.string.edit_end_period, form.endPeriod),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                (1..maxPeriods.coerceAtLeast(1)).forEach { period ->
+                                    FilterChip(modifier = Modifier.width(48.dp).height(40.dp).testTag("course-end-period-$period"), selected = period == form.endPeriod, onClick = {
+                                        val adjustedStart = minOf(form.startPeriod, period)
+                                        form = form.copy(
+                                            startPeriod = adjustedStart,
+                                            startText = adjustedStart.toString(),
+                                            endPeriod = period,
+                                            endText = period.toString()
+                                        )
+                                        errorMsg = null
+                                    }, label = {
+                                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                            Text(period.toString(), maxLines = 1, softWrap = false, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                        }
+                                    })
+                                }
                             }
                         }
                         if (form.endPeriod < form.startPeriod) {
@@ -487,32 +500,26 @@ fun CourseEditDialog(
                             }
                         }
 
-                        // 学分
-                        OutlinedTextField(value = form.creditsStr, onValueChange = { form = form.copy(creditsStr = it) },
-                            label = { Text(stringResource(R.string.edit_label_credits)) }, singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            shape = AppShapes.input,
-                            modifier = Modifier.fillMaxWidth())
-
-                        // 课程性质 + 线上
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
                             verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(value = form.creditsStr, onValueChange = { form = form.copy(creditsStr = it) },
+                                label = { Text(stringResource(R.string.edit_label_credits)) }, singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                shape = AppShapes.input,
+                                modifier = Modifier.weight(1f))
                             OutlinedTextField(value = form.courseType, onValueChange = { form = form.copy(courseType = it) },
                                 label = { Text(stringResource(R.string.edit_label_course_type)) }, singleLine = true,
                                 shape = AppShapes.input, modifier = Modifier.weight(1f))
-                            Row(
-                                modifier = Modifier.weight(1f).height(56.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Text(stringResource(R.string.edit_label_online), style = MaterialTheme.typography.bodyMedium)
-                                Spacer(Modifier.width(8.dp))
-                                Switch(checked = form.isOnline, onCheckedChange = { form = form.copy(isOnline = it) })
-                            }
+                        }
+                        EditorSwitchGroup {
+                            EditorSwitchRow(
+                                title = stringResource(R.string.edit_label_online),
+                                checked = form.isOnline
+                            ) { form = form.copy(isOnline = it) }
                         }
 
                         // 课程类别 + 考核方式
-                        Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(value = form.courseCategory, onValueChange = { form = form.copy(courseCategory = it) },
                                 label = { Text(stringResource(R.string.edit_label_course_category)) }, singleLine = true,
                                 shape = AppShapes.input, modifier = Modifier.weight(1f))
@@ -522,7 +529,7 @@ fun CourseEditDialog(
                         }
 
                         // 课程号 + 课序号
-                        Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(value = form.courseId, onValueChange = { form = form.copy(courseId = it) },
                                 label = { Text(stringResource(R.string.edit_label_course_id)) }, singleLine = true,
                                 shape = AppShapes.input, modifier = Modifier.weight(1f))
@@ -555,11 +562,9 @@ fun CourseEditDialog(
                                 val checkScale by animateFloatAsState(
                                     if (chosen) 1f else 0f, Motion.snappy(), label = "courseColorCheck"
                                 )
-                                Box(modifier = Modifier.size(AppSizes.control)
+                                Box(modifier = Modifier.size(AppSizes.compactControl)
                                     .pressScale(source, 0.90f)
-                                    .clip(AppShapes.small)
-                                    .background(clr)
-                                    .border(2.dp, outline, AppShapes.small)
+                                    .border(2.dp, outline, CircleShape)
                                     .clickable(source, indication = null) {
                                         form = form.copy(
                                             colorIndex = if (idx == form.colorIndex) -1 else idx
@@ -570,6 +575,7 @@ fun CourseEditDialog(
                                         role = Role.RadioButton
                                         contentDescription = colorDesc
                                     }, contentAlignment = Alignment.Center) {
+                                    Spacer(Modifier.size(36.dp).background(clr, CircleShape))
                                     Icon(
                                         Icons.Rounded.Check, contentDescription = null,
                                         tint = if (clr.luminance() > 0.5f) Color.Black else Color.White,
@@ -631,18 +637,11 @@ fun CourseEditDialog(
                                         )
                                     }
                                 }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(stringResource(R.string.edit_label_end_reminder), style = MaterialTheme.typography.bodyMedium)
-                                        Text(stringResource(R.string.edit_end_reminder_desc),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Switch(checked = form.endReminderEnabled, onCheckedChange = { form = form.copy(endReminderEnabled = it) })
+                                EditorSwitchGroup {
+                                    EditorSwitchRow(
+                                        title = stringResource(R.string.edit_label_end_reminder),
+                                        checked = form.endReminderEnabled
+                                    ) { form = form.copy(endReminderEnabled = it) }
                                 }
                             }
                         }
@@ -650,48 +649,40 @@ fun CourseEditDialog(
                         // 保存范围（仅编辑模式）：默认“只改这一周”，可扩到本周及以后或整门课程。
                         // 两个开关共用同一个 scope，因此天然互斥——打开一个另一个会自动关闭。
                         if (!isNew) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(stringResource(R.string.edit_apply_to_all),
-                                    modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                                Switch(checked = form.scope == CourseEditScope.ALL_WEEKS,
-                                    modifier = Modifier.testTag("course-apply-to-all"),
-                                    onCheckedChange = { checked ->
-                                        form = form.copy(
-                                            scopeName = if (checked) CourseEditScope.ALL_WEEKS.name
-                                            else CourseEditScope.CURRENT_WEEK.name
-                                        )
-                                    })
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(stringResource(R.string.edit_apply_from_this_week),
-                                    modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                                Switch(checked = form.scope == CourseEditScope.FROM_CURRENT_WEEK,
-                                    modifier = Modifier.testTag("course-apply-from-week"),
-                                    onCheckedChange = { checked ->
-                                        form = form.copy(
-                                            scopeName = if (checked) CourseEditScope.FROM_CURRENT_WEEK.name
-                                            else CourseEditScope.CURRENT_WEEK.name
-                                        )
-                                    })
+                            EditorSwitchGroup {
+                                EditorSwitchRow(
+                                    title = stringResource(R.string.edit_apply_to_all),
+                                    checked = form.scope == CourseEditScope.ALL_WEEKS,
+                                    modifier = Modifier.testTag("course-apply-to-all")
+                                ) { checked ->
+                                    form = form.copy(
+                                        scopeName = if (checked) CourseEditScope.ALL_WEEKS.name
+                                        else CourseEditScope.CURRENT_WEEK.name
+                                    )
+                                }
+                                AppHairlineDivider(startIndent = 14.dp)
+                                EditorSwitchRow(
+                                    title = stringResource(R.string.edit_apply_from_this_week),
+                                    checked = form.scope == CourseEditScope.FROM_CURRENT_WEEK,
+                                    modifier = Modifier.testTag("course-apply-from-week")
+                                ) { checked ->
+                                    form = form.copy(
+                                        scopeName = if (checked) CourseEditScope.FROM_CURRENT_WEEK.name
+                                        else CourseEditScope.CURRENT_WEEK.name
+                                    )
+                                }
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(80.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
                     }
 
                     // 底部按钮
-                    HorizontalDivider()
+                    AppHairlineDivider()
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.screenH, vertical = AppSpacing.lg),
-                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.md)
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.screenH, vertical = AppSpacing.md),
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.md),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         // 三个按钮同高 44dp：删除按钮文案随保存范围变化（删除本周／删除本周起／删除全部），
                         // 因此它占更宽的一份，取消与保存保持等宽；文字超长时省略号收尾，不静默裁切。
@@ -802,5 +793,30 @@ fun CourseEditDialog(
                 }
             )
         }
+    }
+}
+
+@Composable
+private fun EditorSwitchGroup(content: @Composable ColumnScope.() -> Unit) {
+    Surface(shape = AppShapes.input, color = MaterialTheme.colorScheme.surfaceVariant) {
+        Column(Modifier.fillMaxWidth(), content = content)
+    }
+}
+
+@Composable
+private fun EditorSwitchRow(
+    title: String,
+    checked: Boolean,
+    modifier: Modifier = Modifier,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp)
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Switch(checked = checked, onCheckedChange = onCheckedChange, modifier = modifier)
     }
 }

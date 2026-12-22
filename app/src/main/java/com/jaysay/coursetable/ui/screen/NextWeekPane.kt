@@ -107,21 +107,22 @@ internal fun NextWeekPane(table: TableData, week: Int?, scroll: ScrollState, onO
                         if (date.cancelledCount > 0) Text(stringResource(R.string.course_calendar_detail_cancelled, date.cancelledCount))
                         if (date.makeupCount > 0) Text(stringResource(R.string.course_calendar_detail_makeup, date.makeupCount))
                     }
-                    entries.forEach { entry ->
-                        val course = entry.course
-                        Row(Modifier.fillMaxWidth().testTag("preview-course-card-$day-${course.startPeriod}")
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.shapes.medium)
-                            .clickable { onOpen(course, week) }.padding(10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Spacer(Modifier.width(5.dp).height(44.dp).background(colors[course.uniqueKey]
-                                ?: colors[course.courseName] ?: coursePalette(dark).first(), MaterialTheme.shapes.small))
-                            Column {
-                                Text(course.courseName, style = MaterialTheme.typography.titleMedium)
-                                Text(stringResource(R.string.parallel_periods, course.startPeriod, course.endPeriod) + "  " + course.classroom,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        entries.forEach { entry ->
+                            val course = entry.course
+                            CourseListPanel(
+                                color = colors[course.uniqueKey] ?: colors[course.courseName] ?: coursePalette(dark).first(),
+                                modifier = Modifier.testTag("preview-course-card-$day-${course.startPeriod}")
+                                    .clickable { onOpen(course, week) }
+                            ) {
+                                Text(course.courseName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    stringResource(R.string.parallel_periods, course.startPeriod, course.endPeriod) + "  " + course.classroom,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
-                        HorizontalDivider()
                     }
                 }
             }

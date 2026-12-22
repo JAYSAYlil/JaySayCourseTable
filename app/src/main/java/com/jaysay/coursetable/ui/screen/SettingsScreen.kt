@@ -3,22 +3,18 @@ import com.jaysay.coursetable.ui.components.AppAlertDialog as AlertDialog
 import com.jaysay.coursetable.ui.components.AppButton as Button
 import com.jaysay.coursetable.ui.components.AppOutlinedButton as OutlinedButton
 import com.jaysay.coursetable.ui.components.AppSwitch as Switch
-import com.jaysay.coursetable.ui.components.AppTextField as OutlinedTextField
+import com.jaysay.coursetable.ui.components.AppSearchField
 import com.jaysay.coursetable.ui.components.AppTextButton as TextButton
 import com.jaysay.coursetable.ui.components.AppIconButton as IconButton
 import com.jaysay.coursetable.ui.components.AppRadioButton as RadioButton
 
-import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.graphicsLayer
 import com.jaysay.coursetable.ui.components.AppPanel
+import com.jaysay.coursetable.ui.components.AppHairlineDivider
+import com.jaysay.coursetable.ui.components.AppSectionHeader
 import com.jaysay.coursetable.ui.components.ExpandableContent
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.animation.animateColorAsState
@@ -39,6 +35,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -148,7 +145,7 @@ fun SettingsScreen(
                 .background(MaterialTheme.colorScheme.background)
                 .padding(pad)
                 .verticalScroll(rememberScrollState())
-                .padding(top = AppSpacing.screenH, bottom = AppSpacing.xxl),
+                .padding(top = AppSpacing.lg, bottom = AppSpacing.xxl),
             verticalArrangement = Arrangement.spacedBy(AppSpacing.lg)
         ) {
             readOnlyMessage?.let { message ->
@@ -166,51 +163,19 @@ fun SettingsScreen(
             }
 
             // ===== 搜索框 =====
-            OutlinedTextField(
+            AppSearchField(
                 value = searchText,
                 onValueChange = { searchText = it },
-                singleLine = true,
-                shape = AppShapes.input,
-                placeholder = {
-                    Text(
-                        stringResource(R.string.settings_search_placeholder),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                },
-                trailingIcon = {
-                    AnimatedVisibility(
-                        visible = searchText.isNotEmpty(),
-                        enter = scaleIn(Motion.snappy(), 0.7f) + fadeIn(Motion.eased(120)),
-                        exit = scaleOut(Motion.exitEased(90), 0.7f) + fadeOut(Motion.exitEased(90))
-                    ) {
-                        IconButton(onClick = { searchText = "" }, modifier = Modifier.testTag("settings-search-clear")) {
-                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.settings_search_clear))
-                        }
-                    }
-                },
-                colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                    focusedContainerColor = MaterialTheme.colorScheme.surface,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                    focusedBorderColor = MaterialTheme.colorScheme.primary
-                ),
+                placeholderText = stringResource(R.string.settings_search_placeholder),
+                clearContentDescription = stringResource(R.string.settings_search_clear),
+                clearButtonTestTag = "settings-search-clear",
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = AppSpacing.screenH)
                     .testTag("settings-search-field")
             )
 
-            // —— 通用：外观模式 + 课表背景 + 显示与无障碍 ——
-            val generalItems = listOf(
+            val appearanceItems = listOf(
                 SettingsItem(
                     keywords = listOf(
                         stringResource(R.string.settings_section_appearance),
@@ -219,13 +184,13 @@ fun SettingsScreen(
                         stringResource(R.string.settings_theme_system)
                     )
                 ) {
-                    SettingsGroupHeader(stringResource(R.string.settings_section_appearance))
                     val options = listOf(
                         Triple(ThemeMode.LIGHT, stringResource(R.string.settings_theme_light), Icons.Rounded.LightMode),
                         Triple(ThemeMode.DARK, stringResource(R.string.settings_theme_dark), Icons.Rounded.DarkMode),
                         Triple(ThemeMode.SYSTEM, stringResource(R.string.settings_theme_system), Icons.Rounded.SettingsBrightness),
                     )
-                    options.forEach { (mode, label, icon) ->
+                    options.forEachIndexed { index, (mode, label, icon) ->
+                        if (index > 0) AppHairlineDivider(startIndent = AppSpacing.cardInner)
                         val interaction = remember { MutableInteractionSource() }
                         Row(
                             modifier = Modifier.fillMaxWidth()
@@ -233,7 +198,8 @@ fun SettingsScreen(
                                 .clickable(interactionSource = interaction, indication = null) {
                                     save(preferences.copy(themeMode = mode))
                                 }
-                                .padding(horizontal = AppSpacing.cardInner, vertical = 14.dp),
+                                .heightIn(min = 54.dp)
+                                .padding(start = AppSpacing.cardInner, end = 6.dp, top = 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
@@ -322,6 +288,8 @@ fun SettingsScreen(
                         }
                     }
                 },
+            )
+            val backgroundItems = listOf(
                 SettingsItem(
                     keywords = listOf(
                         stringResource(R.string.settings_section_background),
@@ -332,16 +300,15 @@ fun SettingsScreen(
                         stringResource(R.string.settings_background_custom_enabled)
                     )
                 ) {
-                    SettingsGroupHeader(stringResource(R.string.settings_section_background))
                     val backgroundActive = preferences.customBackgroundRevision > 0L && customBackground != null
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(156.dp)
                             .padding(horizontal = AppSpacing.cardInner, vertical = 12.dp)
+                            .height(144.dp)
                             .clip(AppShapes.input)
                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, AppShapes.input)
+                            .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, AppShapes.input)
                             .testTag("custom-background-preview")
                     ) {
                         if (customBackground != null) {
@@ -396,9 +363,7 @@ fun SettingsScreen(
                     }
                 },
                 SettingsItem(
-                    keywords = listOf(
-                        stringResource(R.string.settings_background_overlay)
-                    )
+                    keywords = listOf(stringResource(R.string.settings_background_overlay))
                 ) {
                     PreferenceSwitchRow(
                         title = stringResource(R.string.settings_background_overlay),
@@ -408,13 +373,14 @@ fun SettingsScreen(
                         switchTestTag = "background-readability-overlay-switch"
                     )
                 },
+            )
+            val displayItems = listOf(
                 SettingsItem(
                     keywords = listOf(
                         stringResource(R.string.settings_section_display),
                         stringResource(R.string.settings_high_contrast)
                     )
                 ) {
-                    SettingsGroupHeader(stringResource(R.string.settings_section_display))
                     PreferenceSwitchRow(
                         title = stringResource(R.string.settings_high_contrast),
                         subtitle = null,
@@ -423,9 +389,7 @@ fun SettingsScreen(
                     )
                 },
                 SettingsItem(
-                    keywords = listOf(
-                        stringResource(R.string.settings_hide_time_slots)
-                    )
+                    keywords = listOf(stringResource(R.string.settings_hide_time_slots))
                 ) {
                     PreferenceSwitchRow(
                         title = stringResource(R.string.settings_hide_time_slots),
@@ -438,7 +402,7 @@ fun SettingsScreen(
             )
 
             // —— 上课提醒 ——
-            val reminderItems = listOf(
+            val reminderItems = listOfNotNull(
                 SettingsItem(
                     keywords = listOf(
                         stringResource(R.string.settings_reminder_enable),
@@ -447,22 +411,15 @@ fun SettingsScreen(
                 ) {
                     var showReminderConfirm by remember { mutableStateOf(false) }
                     var showAutostartGuide by remember { mutableStateOf(false) }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.cardInner, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(stringResource(R.string.settings_reminder_enable), style = MaterialTheme.typography.bodyLarge)
+                    PreferenceSwitchRow(
+                        title = stringResource(R.string.settings_reminder_enable),
+                        checked = preferences.reminderEnabled,
+                        enabled = readOnlyMessage == null,
+                        onCheckedChange = { enabled ->
+                            if (enabled) showReminderConfirm = true
+                            else save(preferences.copy(reminderEnabled = false))
                         }
-                        Switch(
-                            checked = preferences.reminderEnabled,
-                            enabled = readOnlyMessage == null,
-                            onCheckedChange = { enabled ->
-                                if (enabled) showReminderConfirm = true
-                                else save(preferences.copy(reminderEnabled = false))
-                            }
-                        )
-                    }
+                    )
                     if (showReminderConfirm) {
                         AlertDialog(
                             onDismissRequest = { showReminderConfirm = false },
@@ -528,7 +485,8 @@ fun SettingsScreen(
                                     )
                                 }
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.cardInner, vertical = 2.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp)
+                                        .padding(start = AppSpacing.cardInner, end = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
@@ -555,10 +513,11 @@ fun SettingsScreen(
                 SettingsItem(
                     keywords = listOf(stringResource(R.string.settings_reminder_advance))
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        SettingsGroupHeader(stringResource(R.string.settings_reminder_advance))
+                    Column(Modifier.fillMaxWidth().padding(horizontal = AppSpacing.cardInner, vertical = 12.dp)) {
+                        Text(stringResource(R.string.settings_reminder_advance), style = MaterialTheme.typography.bodyLarge)
+                        Spacer(Modifier.height(AppSpacing.sm))
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(start = AppSpacing.cardInner, end = AppSpacing.cardInner, top = 4.dp, bottom = 12.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             listOf(5, 10, 15, 30).forEach { minutes ->
@@ -652,40 +611,24 @@ fun SettingsScreen(
                         }
                     }
                 },
-                SettingsItem(
-                    keywords = listOf(
-                        stringResource(R.string.settings_reminder_autostart_hint),
-                        stringResource(R.string.settings_reminder_autostart_fix)
-                    )
-                ) {
-                    if (preferences.reminderEnabled || widgetPresent) {
-                        // 提醒开启或桌面有小组件时显示“自启动”入口，作为用户点“稍后”后重新打开系统自启动设置的通道。
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.cardInner, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Rounded.Info,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                stringResource(R.string.settings_reminder_autostart_hint),
-                                modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            TextButton(onClick = onOpenAutostartSettings, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                                Text(stringResource(R.string.settings_reminder_autostart_fix), style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
+                if (preferences.reminderEnabled || widgetPresent) {
+                    SettingsItem(
+                        keywords = listOf(
+                            stringResource(R.string.settings_reminder_autostart_hint),
+                            stringResource(R.string.settings_reminder_autostart_fix)
+                        )
+                    ) {
+                        SettingsActionRow(
+                            icon = Icons.Rounded.Autorenew,
+                            title = stringResource(R.string.settings_reminder_autostart_hint),
+                            onClick = onOpenAutostartSettings
+                        )
                     }
-                },
+                } else null,
             )
 
             // —— 学期设置（含节次时间）——
+            val semesterIconTint = MaterialTheme.colorScheme.primary.copy(alpha = if (readOnlyMessage == null) 1f else 0.38f)
             val semesterItems = listOf(
                 SettingsItem(
                     keywords = listOf(stringResource(R.string.settings_semester_start_date))
@@ -703,7 +646,7 @@ fun SettingsScreen(
                             .padding(horizontal = AppSpacing.cardInner, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.CalendarMonth, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                        Icon(Icons.Rounded.CalendarMonth, null, tint = semesterIconTint, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(stringResource(R.string.settings_semester_start_date), style = MaterialTheme.typography.bodyLarge)
@@ -732,20 +675,25 @@ fun SettingsScreen(
                 ) {
                     val totalWeeks = table.totalWeeks
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.cardInner, vertical = 14.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)
+                            .padding(start = AppSpacing.cardInner, end = 8.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.ViewWeek, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                        Icon(Icons.Rounded.ViewWeek, null, tint = semesterIconTint, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(12.dp))
                         Text(stringResource(R.string.settings_total_weeks), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                         IconButton(
+                            modifier = Modifier.size(36.dp),
                             onClick = { if (totalWeeks > 1) saveTable(table.copy(totalWeeks = table.totalWeeks - 1)) },
                             enabled = readOnlyMessage == null && totalWeeks > 1
                         ) {
                             Icon(Icons.Rounded.Remove, stringResource(R.string.settings_decrease_weeks), modifier = Modifier.size(18.dp))
                         }
-                        Text("" + totalWeeks, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp))
+                        Text(totalWeeks.toString(), style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold, modifier = Modifier.widthIn(min = 32.dp),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         IconButton(
+                            modifier = Modifier.size(36.dp),
                             onClick = { if (totalWeeks < 30) saveTable(table.copy(totalWeeks = table.totalWeeks + 1)) },
                             enabled = readOnlyMessage == null && totalWeeks < 30
                         ) {
@@ -777,7 +725,6 @@ fun SettingsScreen(
                 SettingsItem(
                     keywords = listOf(
                         stringResource(R.string.settings_section_periods),
-                        stringResource(R.string.settings_period_count),
                         stringResource(R.string.settings_add_period),
                         stringResource(R.string.settings_restore_default),
                         stringResource(R.string.settings_period_time_exceeds)
@@ -830,12 +777,6 @@ fun SettingsScreen(
                     }
                     ExpandableContent(visible = periodsVisible) {
                         Column {
-                            Text(
-                                stringResource(R.string.settings_period_count, periodCount),
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = AppSpacing.cardInner, vertical = 4.dp)
-                            )
-
                             table.periods.forEachIndexed { idx, period ->
                                 key(idx) {
                                 var showStartPicker by remember { mutableStateOf(false) }
@@ -852,7 +793,8 @@ fun SettingsScreen(
                                 val endInteraction = remember { MutableInteractionSource() }
 
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(start = AppSpacing.cardInner, end = 8.dp, top = 4.dp, bottom = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
@@ -866,7 +808,6 @@ fun SettingsScreen(
                                             .pressScale(startInteraction, 0.95f)
                                             .clip(AppShapes.small)
                                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, AppShapes.small)
                                             .clickable(
                                                 interactionSource = startInteraction,
                                                 indication = null,
@@ -887,7 +828,6 @@ fun SettingsScreen(
                                             .pressScale(endInteraction, 0.95f)
                                             .clip(AppShapes.small)
                                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, AppShapes.small)
                                             .clickable(
                                                 interactionSource = endInteraction,
                                                 indication = null,
@@ -900,8 +840,9 @@ fun SettingsScreen(
                                         Text(period.end, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                     }
 
+                                    Spacer(Modifier.weight(1f))
                                     if (periodCount > 1) {
-                                        IconButton(enabled = readOnlyMessage == null, onClick = {
+                                        IconButton(modifier = Modifier.size(36.dp), enabled = readOnlyMessage == null, onClick = {
                                             val np = table.periods.toMutableList()
                                             np.removeAt(idx)
                                             saveTable(table.copy(periods = np))
@@ -949,7 +890,8 @@ fun SettingsScreen(
 
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.cardInner, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 OutlinedButton(enabled = readOnlyMessage == null, onClick = {
                                     val last = table.periods.lastOrNull()
@@ -970,7 +912,8 @@ fun SettingsScreen(
                                         np.add(PeriodTime(ns, ne))
                                         saveTable(table.copy(periods = np))
                                     }
-                                }, modifier = Modifier.height(48.dp)) {
+                                }, modifier = Modifier.weight(1f).height(AppSizes.compactControl),
+                                    contentPadding = PaddingValues(horizontal = 6.dp)) {
                                     Icon(Icons.Rounded.Add, null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text(stringResource(R.string.settings_add_period), style = MaterialTheme.typography.labelLarge)
@@ -979,7 +922,8 @@ fun SettingsScreen(
                                 OutlinedButton(
                                     enabled = readOnlyMessage == null,
                                     onClick = { saveTable(table.copy(periods = TableData.defaultPeriods())) },
-                                    modifier = Modifier.height(48.dp),
+                                    modifier = Modifier.weight(1f).height(AppSizes.compactControl),
+                                    contentPadding = PaddingValues(horizontal = 6.dp),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
                                     Icon(Icons.Rounded.Restore, null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
@@ -993,57 +937,49 @@ fun SettingsScreen(
 
             // —— 数据备份与恢复：自动备份 + 导出 / 导入 / 历史 ——
             val backupItems = listOf(
-            SettingsItem(
-                keywords = listOf(
-                    stringResource(R.string.settings_auto_backup)
-                )
-            ) {
-                PreferenceSwitchRow(
-                    title = stringResource(R.string.settings_auto_backup),
-                    subtitle = null,
-                    checked = preferences.autoBackupEnabled,
-                    onCheckedChange = { enabled ->
-                        if (enabled && preferences.autoBackupUri.isBlank()) {
-                            onChooseAutoBackupLocation()
-                        } else {
-                            save(preferences.copy(autoBackupEnabled = enabled))
-                        }
-                    },
-                    switchTestTag = "auto-backup-switch"
-                )
-                val chosenName = preferences.autoBackupUri.substringAfterLast('/')
-                    .ifBlank { stringResource(R.string.settings_auto_backup_none) }
-                SettingsActionRow(
-                    icon = Icons.Rounded.FolderOpen,
-                    title = stringResource(R.string.settings_auto_backup_choose),
-                    subtitle = stringResource(R.string.settings_auto_backup_chosen, chosenName),
-                    onClick = onChooseAutoBackupLocation
-                )
-            },
                 SettingsItem(
-                    keywords = listOf(
-                        stringResource(R.string.settings_export_full_backup),
-                        stringResource(R.string.settings_export_full_backup_subtitle)
+                    keywords = listOf(stringResource(R.string.settings_auto_backup))
+                ) {
+                    PreferenceSwitchRow(
+                        title = stringResource(R.string.settings_auto_backup),
+                        subtitle = null,
+                        checked = preferences.autoBackupEnabled,
+                        onCheckedChange = { enabled ->
+                            if (enabled && preferences.autoBackupUri.isBlank()) {
+                                onChooseAutoBackupLocation()
+                            } else {
+                                save(preferences.copy(autoBackupEnabled = enabled))
+                            }
+                        },
+                        switchTestTag = "auto-backup-switch"
                     )
+                },
+                SettingsItem(keywords = listOf(stringResource(R.string.settings_auto_backup_choose))) {
+                    val chosenName = preferences.autoBackupUri.substringAfterLast('/')
+                        .ifBlank { stringResource(R.string.settings_auto_backup_none) }
+                    SettingsActionRow(
+                        icon = Icons.Rounded.FolderOpen,
+                        title = stringResource(R.string.settings_auto_backup_choose),
+                        subtitle = stringResource(R.string.settings_auto_backup_chosen, chosenName),
+                        onClick = onChooseAutoBackupLocation
+                    )
+                },
+                SettingsItem(
+                    keywords = listOf(stringResource(R.string.settings_export_full_backup))
                 ) {
                     SettingsActionRow(
                         icon = Icons.Rounded.Backup,
                         title = stringResource(R.string.settings_export_full_backup),
-                        subtitle = stringResource(R.string.settings_export_full_backup_subtitle),
                         enabled = readOnlyMessage == null,
                         onClick = { onExportBackup(false) }
                     )
                 },
                 SettingsItem(
-                    keywords = listOf(
-                        stringResource(R.string.settings_export_encrypted_backup),
-                        stringResource(R.string.settings_export_encrypted_backup_subtitle)
-                    )
+                    keywords = listOf(stringResource(R.string.settings_export_encrypted_backup))
                 ) {
                     SettingsActionRow(
                         icon = Icons.Rounded.Lock,
                         title = stringResource(R.string.settings_export_encrypted_backup),
-                        subtitle = stringResource(R.string.settings_export_encrypted_backup_subtitle),
                         enabled = readOnlyMessage == null,
                         onClick = onExportEncryptedBackup
                     )
@@ -1063,28 +999,20 @@ fun SettingsScreen(
                     )
                 },
                 SettingsItem(
-                    keywords = listOf(
-                        stringResource(R.string.settings_import_backup),
-                        stringResource(R.string.settings_import_backup_subtitle)
-                    )
+                    keywords = listOf(stringResource(R.string.settings_import_backup))
                 ) {
                     SettingsActionRow(
                         icon = Icons.Rounded.Restore,
                         title = stringResource(R.string.settings_import_backup),
-                        subtitle = stringResource(R.string.settings_import_backup_subtitle),
                         onClick = onImportBackup
                     )
                 },
                 SettingsItem(
-                    keywords = listOf(
-                        stringResource(R.string.settings_history),
-                        stringResource(R.string.settings_history_subtitle)
-                    )
+                    keywords = listOf(stringResource(R.string.settings_history))
                 ) {
                     SettingsActionRow(
                         icon = Icons.Rounded.History,
                         title = stringResource(R.string.settings_history),
-                        subtitle = stringResource(R.string.settings_history_subtitle),
                         onClick = onOpenHistory
                     )
                 },
@@ -1093,55 +1021,39 @@ fun SettingsScreen(
             // —— 导入与导出：粘贴导入 / Excel 模板 / 系统日历 ——
             val importExportItems = listOf(
                 SettingsItem(
-                    keywords = listOf(
-                        stringResource(R.string.settings_paste_import),
-                        stringResource(R.string.settings_paste_import_subtitle)
-                    )
+                    keywords = listOf(stringResource(R.string.settings_paste_import))
                 ) {
                     SettingsActionRow(
                         icon = Icons.Rounded.ContentPaste,
                         title = stringResource(R.string.settings_paste_import),
-                        subtitle = stringResource(R.string.settings_paste_import_subtitle),
                         enabled = readOnlyMessage == null,
                         onClick = onPasteImport
                     )
                 },
                 SettingsItem(
-                    keywords = listOf(
-                        stringResource(R.string.ai_excel_settings_title),
-                        stringResource(R.string.ai_excel_settings_subtitle)
-                    )
+                    keywords = listOf(stringResource(R.string.ai_excel_settings_title))
                 ) {
                     SettingsActionRow(
                         icon = Icons.Rounded.AutoAwesome,
                         title = stringResource(R.string.ai_excel_settings_title),
-                        subtitle = stringResource(R.string.ai_excel_settings_subtitle),
                         onClick = onOpenAiExcelConvert
                     )
                 },
                 SettingsItem(
-                    keywords = listOf(
-                        stringResource(R.string.settings_export_excel_template),
-                        stringResource(R.string.settings_export_excel_template_subtitle)
-                    )
+                    keywords = listOf(stringResource(R.string.settings_export_excel_template))
                 ) {
                     SettingsActionRow(
                         icon = Icons.Rounded.Download,
                         title = stringResource(R.string.settings_export_excel_template),
-                        subtitle = stringResource(R.string.settings_export_excel_template_subtitle),
                         onClick = onExportExcelTemplate
                     )
                 },
                 SettingsItem(
-                    keywords = listOf(
-                        stringResource(R.string.settings_export_calendar),
-                        stringResource(R.string.settings_export_calendar_subtitle)
-                    )
+                    keywords = listOf(stringResource(R.string.settings_export_calendar))
                 ) {
                     SettingsActionRow(
                         icon = Icons.Rounded.CalendarMonth,
                         title = stringResource(R.string.settings_export_calendar),
-                        subtitle = stringResource(R.string.settings_export_calendar_subtitle),
                         enabled = readOnlyMessage == null,
                         onClick = onExportCalendar
                     )
@@ -1172,10 +1084,11 @@ fun SettingsScreen(
                         stringResource(R.string.settings_excluded_weeks) to "${table.excludedWeeks.size}",
                         stringResource(R.string.settings_diag_conflicts) to if (conflictCount > 0) stringResource(R.string.settings_diag_conflicts_value, conflictCount) else stringResource(R.string.settings_none)
                     )
-                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                        stats.forEach { (label, value) ->
+                    Column {
+                        stats.forEachIndexed { index, (label, value) ->
+                            if (index > 0) AppHairlineDivider(startIndent = AppSpacing.cardInner)
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.cardInner, vertical = 14.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.cardInner, vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
@@ -1186,15 +1099,11 @@ fun SettingsScreen(
                     }
                 },
                 SettingsItem(
-                    keywords = listOf(
-                        stringResource(R.string.settings_export_diagnostics),
-                        stringResource(R.string.settings_export_diagnostics_subtitle)
-                    )
+                    keywords = listOf(stringResource(R.string.settings_export_diagnostics))
                 ) {
                     SettingsActionRow(
                         icon = Icons.Rounded.BugReport,
                         title = stringResource(R.string.settings_export_diagnostics),
-                        subtitle = stringResource(R.string.settings_export_diagnostics_subtitle),
                         onClick = onExportDiagnostics
                     )
                 },
@@ -1202,12 +1111,14 @@ fun SettingsScreen(
 
             // —— 数据与版本：检查更新 ——
             val dataItems = listOf(
-            createUpdateCheckSettingsItem(context),
+                createUpdateCheckSettingsItem(context),
             )
 
             // 分区按使用频率排序：外观与显示 → 提醒 → 学期与节次 → 数据安全 → 导入导出 → 诊断 → 版本。
             val sections = listOf(
-                SettingsSectionData(stringResource(R.string.settings_section_general), generalItems),
+                SettingsSectionData(stringResource(R.string.settings_section_appearance), appearanceItems),
+                SettingsSectionData(stringResource(R.string.settings_section_background), backgroundItems),
+                SettingsSectionData(stringResource(R.string.settings_section_display), displayItems),
                 SettingsSectionData(stringResource(R.string.settings_section_reminder), reminderItems),
                 SettingsSectionData(stringResource(R.string.settings_section_semester), semesterItems),
                 SettingsSectionData(stringResource(R.string.settings_section_backup), backupItems),
@@ -1261,17 +1172,19 @@ private fun PreferenceSwitchRow(
     subtitle: String? = null,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
     switchTestTag: String? = null
 ) {
     val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier.fillMaxWidth()
             .pressScale(interaction)
-            .clickable(interactionSource = interaction, indication = null) { onCheckedChange(!checked) }
-            .padding(horizontal = AppSpacing.cardInner, vertical = 14.dp),
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled) { onCheckedChange(!checked) }
+            .heightIn(min = 54.dp)
+            .padding(horizontal = AppSpacing.cardInner, vertical = if (subtitle.isNullOrBlank()) 4.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).alpha(if (enabled) 1f else 0.4f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             if (!subtitle.isNullOrBlank()) {
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1279,6 +1192,7 @@ private fun PreferenceSwitchRow(
         }
         Switch(
             checked = checked,
+            enabled = enabled,
             onCheckedChange = onCheckedChange,
             modifier = if (switchTestTag == null) Modifier else Modifier.testTag(switchTestTag)
         )
@@ -1289,8 +1203,8 @@ private fun PreferenceSwitchRow(
 internal fun SettingsActionRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
-    subtitle: String,
     modifier: Modifier = Modifier,
+    subtitle: String? = null,
     enabled: Boolean = true,
     onClick: () -> Unit
 ) {
@@ -1299,7 +1213,8 @@ internal fun SettingsActionRow(
         modifier = modifier.fillMaxWidth()
             .pressScale(interaction)
             .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
-            .padding(horizontal = AppSpacing.cardInner, vertical = 14.dp),
+            .heightIn(min = 52.dp)
+            .padding(horizontal = AppSpacing.cardInner, vertical = if (subtitle.isNullOrBlank()) 8.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         val contentAlpha = if (enabled) 1f else 0.38f
@@ -1307,48 +1222,25 @@ internal fun SettingsActionRow(
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha))
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha))
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha))
+            }
         }
-        Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
+        Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+            modifier = Modifier.size(20.dp))
     }
 }
 
-/** 卡片内部的小分组标题（合并卡内沿用原分区字符串）。 */
-@Composable
-private fun SettingsGroupHeader(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = AppSpacing.cardInner, end = AppSpacing.cardInner, top = 12.dp)
-    )
-}
-
-/** iOS 风格分组卡片：圆角面板 + 0.75dp 描边 + 条目间 0.5dp 分隔线。 */
 @Composable
 private fun SettingsCardSection(
     section: SettingsSectionData,
     visibleItems: List<SettingsItem>
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            section.title,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(
-                start = AppSpacing.screenH,
-                end = AppSpacing.screenH,
-                bottom = AppSpacing.sm
-            )
-        )
-        AppPanel(modifier = Modifier.padding(horizontal = AppSpacing.screenH)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = AppSpacing.screenH)) {
+        AppSectionHeader(section.title)
+        AppPanel {
             visibleItems.forEachIndexed { index, item ->
-                if (index > 0) {
-                    HorizontalDivider(
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                    )
-                }
+                if (index > 0) AppHairlineDivider(startIndent = AppSpacing.cardInner)
                 item.content(this)
             }
         }

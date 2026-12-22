@@ -77,6 +77,29 @@ try {
     })
     Assert-Check ($sensitive.Count -eq 0) "Git 待发布文件不含签名材料、真实课表、APK 或完整备份"
 
+    # 唯一允许的表格也要展开检查。编辑器会在空模板中写入用户名、文档标识和绝对路径。
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $templatePath = Join-Path $repoRoot 'app/src/main/assets/import_template.xlsx'
+    $template = [System.IO.Compression.ZipFile]::OpenRead($templatePath)
+    try {
+        $sheetCount = 0
+        foreach ($entry in $template.Entries) {
+            if ($entry.FullName -match '^(docProps|xl/externalLinks)/') { throw "导入模板含文档属性或外部链接，请先脱敏" }
+            if ($entry.FullName -notmatch '\.(xml|rels)$') { continue }
+            $reader = [System.IO.StreamReader]::new($entry.Open())
+            try { $content = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            if ($content -match 'absPath|file:/|[A-Z]:[\\/]+Users[\\/]|TargetMode\s*=\s*"External"') {
+                throw "导入模板含本机路径或外部引用"
+            }
+            if ($entry.FullName -match '^xl/worksheets/[^/]+\.xml$') {
+                $sheetCount++
+                $sheet = [xml]$content
+                Assert-Check ($sheet.SelectNodes("//*[local-name()='row']").Count -eq 1) "导入模板只保留表头行"
+            }
+        }
+        Assert-Check ($sheetCount -eq 1) "导入模板仅有一个工作表且无文档属性或本机路径"
+    } finally { $template.Dispose() }
+
     foreach ($probe in @("local.properties", "private.xlsx", "private.keystore", "release.apk", "course-table-backup.json")) {
         git check-ignore --no-index --quiet -- $probe
         Assert-Check ($LASTEXITCODE -eq 0) ".gitignore 会排除 $probe"

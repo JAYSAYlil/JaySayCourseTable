@@ -5,6 +5,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.MutatePriority
+import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.material3.Text
@@ -20,10 +22,71 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jaysay.coursetable.data.model.ScheduleViewMode
 import com.jaysay.coursetable.ui.theme.Motion
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 internal fun navigationSnapPage(current: Int, target: Int): Int? =
     if (abs(current - target) <= 3) null else target - target.compareTo(current)
+
+internal fun displayedPagerPage(
+    requested: Int,
+    lastReported: Int,
+    programmaticTarget: Int?,
+    currentPage: Int,
+    count: Int
+): Int {
+    val limit = (count - 1).coerceAtLeast(0)
+    val target = requested.coerceIn(0, limit)
+    return if (programmaticTarget != null || target != lastReported) target
+    else currentPage.coerceIn(0, limit)
+}
+
+/** 只在月视图激活期间同步。回写停稳页不发起新导航，手势过半即更新表头。 */
+@Composable
+internal fun rememberSyncedMonthPage(
+    pager: PagerState, requested: Int, requestSerial: Int, count: Int, onSettled: (Int) -> Unit
+): Int {
+    val target = requested.coerceIn(0, count - 1)
+    val view = LocalView.current
+    val report by rememberUpdatedState(onSettled)
+    var lastReportedPage by remember(pager) { mutableIntStateOf(target) }
+    var completedSerial by remember(pager) { mutableStateOf<Int?>(null) }
+    // 在组合时判断，覆盖 LaunchedEffect 启动前的首帧，也覆盖手滑中点回原月。
+    val programmaticTarget = target.takeIf { completedSerial != requestSerial || target != lastReportedPage }
+
+    LaunchedEffect(pager, target, requestSerial) {
+        if (programmaticTarget != null) {
+            if (completedSerial == null) {
+                if (pager.currentPage != target || pager.currentPageOffsetFraction != 0f) {
+                    pager.scrollToPage(target)
+                }
+            } else {
+                // 新命令打断当前手势。后续手势即使取消动画，也不会取消下方的页码监听。
+                launch {
+                    pager.stopScroll(MutatePriority.PreventUserInput)
+                    navigationSnapPage(pager.currentPage, target)?.let { pager.scrollToPage(it) }
+                    pager.animateScrollToPage(target, animationSpec = spring(dampingRatio = 1f, stiffness = 680f))
+                }.join()
+            }
+            lastReportedPage = target
+            completedSerial = requestSerial
+        }
+
+        var previous = pager.currentPage
+        snapshotFlow { pager.currentPage to (if (pager.isScrollInProgress) null else pager.settledPage) }
+            .collect { (current, settled) ->
+                if (previous != current) {
+                    previous = current
+                    view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                }
+                if (settled != null && settled != lastReportedPage) {
+                    lastReportedPage = settled
+                    report(settled)
+                }
+            }
+    }
+    return displayedPagerPage(target, lastReportedPage, programmaticTarget, pager.currentPage, count)
+}
 
 @Composable
 internal fun SyncSchedulePager(
@@ -75,10 +138,10 @@ internal fun PeriodTitle(
         contentKey = { it.mode to it.index }, contentAlignment = Alignment.Center,
         transitionSpec = {
             val dir = if (targetState.index > initialState.index) 1 else -1
-            (slideInHorizontally(Motion.interactiveCriticallyDamped()) { dir * (it / 3) } +
-                fadeIn(Motion.eased(160)) + scaleIn(Motion.interactiveCriticallyDamped(), 0.94f)) togetherWith
-                (slideOutHorizontally(Motion.eased(160)) { -dir * (it / 3) } +
-                    fadeOut(Motion.exitEased(110)) + scaleOut(Motion.exitEased(110), 0.94f))
+            (slideInHorizontally(spring(dampingRatio = 0.92f, stiffness = 680f)) { dir * (it / 5) } +
+                fadeIn(Motion.eased(130)) + scaleIn(spring(0.92f, 680f), 0.94f)) togetherWith
+                (slideOutHorizontally(Motion.eased(90)) { -dir * (it / 5) } +
+                    fadeOut(Motion.exitEased(90)) + scaleOut(Motion.exitEased(90), 0.94f))
         }, label = "periodTitle"
     ) { period ->
         Column(horizontalAlignment = Alignment.CenterHorizontally,
@@ -109,7 +172,7 @@ internal fun Modifier.capsuleMotion(index: Int, highlighted: Boolean, pressDirec
         if (direction != 0f) {
             pageDirection = direction
             page.snapTo(1f)
-            page.animateTo(0f, spring(0.58f, 480f))
+            page.animateTo(0f, spring(0.64f, 640f))
         }
     }
     LaunchedEffect(highlighted) {

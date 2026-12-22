@@ -94,16 +94,19 @@ fun MonthGrid(
     dateExceptions: List<ScheduleDateException>,
     weekLabels: Map<Int, String>,
     dark: Boolean,
+    preparedSchedule: ScheduleDateResolver.Prepared? = null,
     onDayClick: (date: java.time.LocalDate) -> Unit
 ) {
     // 生命周期感知的“今天”：跨午夜、回到前台或时区变化后自动校准今日高亮，
     // 不驱动月份锚点或翻页位置。
     val today = rememberToday().value
     val cells = remember(
-        courses, monthStart, totalWeeks, semesterStart, excludedWeekSet, dateExceptions, weekLabels, today
+        courses, preparedSchedule, monthStart, totalWeeks, semesterStart, excludedWeekSet, dateExceptions, weekLabels, today
     ) {
         buildMonthCells(
-            courses = courses,
+            prepared = preparedSchedule ?: ScheduleDateResolver.prepare(
+                courses, semesterStart, totalWeeks, excludedWeekSet, dateExceptions
+            ),
             monthStart = monthStart,
             totalWeeks = totalWeeks,
             semesterStart = semesterStart,
@@ -168,7 +171,7 @@ fun MonthGrid(
 }
 
 private fun buildMonthCells(
-    courses: List<Course>,
+    prepared: ScheduleDateResolver.Prepared,
     monthStart: LocalDate,
     totalWeeks: Int,
     semesterStart: String,
@@ -183,9 +186,6 @@ private fun buildMonthCells(
     val lastDay = anchor.withDayOfMonth(anchor.lengthOfMonth())
     val dayOffset = java.time.temporal.ChronoUnit.DAYS.between(gridStart, lastDay).toInt()
     val rowCount = ((dayOffset + 1 + 6) / 7).coerceIn(5, 6)
-    val prepared = ScheduleDateResolver.prepare(
-        courses, semesterStart, totalWeeks, excludedWeekSet, dateExceptions
-    )
     return (0 until rowCount).map { row ->
         (0 until 7).map { col ->
             val date = gridStart.plusDays((row * 7 + col).toLong())

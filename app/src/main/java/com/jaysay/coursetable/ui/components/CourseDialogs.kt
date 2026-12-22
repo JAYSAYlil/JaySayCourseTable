@@ -41,6 +41,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -76,6 +78,14 @@ internal data class PendingConflictChange(
     val onConfirm: () -> Unit
 )
 
+@Composable
+internal fun ConfirmationSheetTitle(icon: ImageVector, tint: Color, title: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(icon, contentDescription = null, tint = tint)
+        Text(title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+    }
+}
+
 /** 课程详情页"从本周移除课程"确认弹窗：内容少、操作单一，使用底部抽屉。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,15 +108,9 @@ internal fun DetailDeleteConfirmDialog(
                 .padding(horizontal = AppSpacing.screenH).padding(bottom = AppSpacing.xl),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(
-                Icons.Rounded.DeleteOutline,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.error
-            )
-            Text(
-                stringResource(R.string.dialog_title_remove_from_week),
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface
+            ConfirmationSheetTitle(
+                Icons.Rounded.DeleteOutline, MaterialTheme.colorScheme.error,
+                stringResource(R.string.dialog_title_remove_from_week)
             )
             Text(
                 stringResource(R.string.dialog_text_remove_from_week, week, courseName),
@@ -204,15 +208,9 @@ internal fun EncryptedImportPasswordDialog(
                 .padding(horizontal = AppSpacing.screenH).padding(bottom = AppSpacing.xl),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(
-                Icons.Rounded.LockOpen,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                stringResource(R.string.dialog_title_input_backup_password),
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface
+            ConfirmationSheetTitle(
+                Icons.Rounded.LockOpen, MaterialTheme.colorScheme.primary,
+                stringResource(R.string.dialog_title_input_backup_password)
             )
             OutlinedTextField(
                 value = password,
@@ -481,7 +479,6 @@ private fun ColumnIndexField(
         value = value,
         onValueChange = { onValueChange(it.filter(Char::isDigit).take(2)) },
         label = { Text(label) },
-        supportingText = { Text(stringResource(R.string.dialog_label_column_index)) },
         singleLine = true,
         shape = AppShapes.input,
         modifier = modifier

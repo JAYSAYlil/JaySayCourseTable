@@ -5,23 +5,14 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -51,12 +43,10 @@ import com.jaysay.coursetable.data.model.Course
 import com.jaysay.coursetable.data.model.ScheduleDateException
 import com.jaysay.coursetable.data.preferences.AppPreferences
 import com.jaysay.coursetable.data.preferences.PeriodTime
-import com.jaysay.coursetable.ui.components.AppIconButton
+import com.jaysay.coursetable.ui.components.AppPanel
 import com.jaysay.coursetable.ui.components.AppTextButton as TextButton
-import com.jaysay.coursetable.ui.components.AppTextField as OutlinedTextField
+import com.jaysay.coursetable.ui.components.AppSearchField
 import com.jaysay.coursetable.ui.components.HeroRegistry
-import com.jaysay.coursetable.ui.theme.AppShapes
-import com.jaysay.coursetable.ui.theme.AppSizes
 import com.jaysay.coursetable.ui.theme.AppSpacing
 import com.jaysay.coursetable.ui.theme.Motion
 import com.jaysay.coursetable.ui.theme.buildResolvedCourseColorMap
@@ -106,28 +96,15 @@ fun AgendaScreen(
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.4f
     val colors = remember(courses, dark) { buildResolvedCourseColorMap(courses, dark) }
     Column(modifier = modifier.fillMaxSize()) {
-        OutlinedTextField(
+        AppSearchField(
             value = query,
             onValueChange = onQueryChange,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = AppSpacing.screenH, vertical = AppSpacing.md)
                 .testTag("agenda-search"),
-            label = { Text(stringResource(R.string.agenda_search_label)) },
-            trailingIcon = {
-                Box(Modifier.size(AppSizes.control)) {
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = query.isNotEmpty(),
-                        enter = fadeIn(Motion.eased(160)),
-                        exit = fadeOut(Motion.exitEased(110))
-                    ) {
-                        AppIconButton(onClick = { onQueryChange("") }) {
-                            Icon(Icons.Rounded.Close, stringResource(R.string.agenda_button_clear_search))
-                        }
-                    }
-                }
-            },
-            singleLine = true
+            placeholderText = stringResource(R.string.agenda_search_label),
+            clearContentDescription = stringResource(R.string.agenda_button_clear_search)
         )
         AnimatedContent(
             targetState = groups,
@@ -152,19 +129,22 @@ private fun AgendaEmptyState(query: String, onClearSearch: () -> Unit) {
             .fillMaxSize()
             .padding(AppSpacing.screenH)
             .testTag("agenda-empty"),
-        verticalArrangement = Arrangement.Center
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
             text = if (query.isBlank()) stringResource(R.string.agenda_empty_no_courses) else stringResource(R.string.agenda_empty_no_match, query),
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface
         )
-        Text(
-            text = if (query.isBlank()) stringResource(R.string.agenda_empty_hint_hidden) else stringResource(R.string.agenda_empty_hint_search),
-            modifier = Modifier.padding(top = 8.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        if (query.isNotBlank()) {
+            Text(
+                text = stringResource(R.string.agenda_empty_hint_search),
+                modifier = Modifier.padding(top = 8.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         AnimatedVisibility(query.isNotBlank(), enter = fadeIn(Motion.eased(160)), exit = fadeOut(Motion.exitEased(110))) {
             TextButton(onClick = onClearSearch, modifier = Modifier.padding(top = 8.dp)) {
                 Text(stringResource(R.string.agenda_button_clear_search))
@@ -208,23 +188,19 @@ private fun AgendaList(
 
 @Composable
 private fun AgendaDateCard(group: AgendaDateGroup, colors: Map<String, Color>, onCourseClick: (AgendaCourseInstance) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
-        Surface(
-            shape = AppShapes.small,
-            color = MaterialTheme.colorScheme.secondaryContainer
-        ) {
-            Text(
-                text = stringResource(
-                    R.string.agenda_date_header,
-                    formatDate(group.date),
-                    TimeUtils.getDayName(group.date.dayOfWeek.value),
-                    group.week
-                ),
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSecondaryContainer
-            )
-        }
+    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
+        Text(
+            text = stringResource(
+                R.string.agenda_date_header,
+                formatDate(group.date),
+                TimeUtils.getDayName(group.date.dayOfWeek.value),
+                group.week
+            ),
+            modifier = Modifier.padding(start = 4.dp, top = 4.dp),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
         group.courses.forEach { instance ->
             // 不能只传 Course：同一门课在日程中会出现多次，编辑范围必须从用户点中的这一周开始。
             val color = colors[instance.course.uniqueKey] ?: MaterialTheme.colorScheme.surface
@@ -255,7 +231,8 @@ private fun AgendaCourseCard(instance: AgendaCourseInstance, color: Color, onCli
         HeroRegistry.cardColors[course.seriesKey] = color
     }
     val interactionSource = remember { MutableInteractionSource() }
-    Surface(
+    CourseListPanel(
+        color = color,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("agenda-course-${course.courseId}-${instance.date}")
@@ -277,41 +254,46 @@ private fun AgendaCourseCard(instance: AgendaCourseInstance, color: Color, onCli
                     }
                     onClick()
                 }
-            ),
-        shape = AppShapes.panel,
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 0.dp
+            )
     ) {
-        Column(
-            modifier = Modifier.padding(AppSpacing.cardInner),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        Text(
+            text = course.courseName,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = "${instance.timeLabel} · ${instance.periodLabel}",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.primary
+        )
+        if (course.teacher.isNotBlank()) {
+            Text(
+                text = stringResource(R.string.agenda_label_teacher, course.teacher),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (course.classroom.isNotBlank()) {
+            Text(
+                text = stringResource(R.string.agenda_label_classroom, course.classroom),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+internal fun CourseListPanel(color: Color, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    AppPanel(modifier) {
+        Row(
+            Modifier.fillMaxWidth().padding(14.dp).height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.md)
         ) {
-            Text(
-                text = course.courseName,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = "${instance.timeLabel} · ${instance.periodLabel}",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.primary
-            )
-            if (course.teacher.isNotBlank()) {
-                Text(
-                    text = stringResource(R.string.agenda_label_teacher, course.teacher),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            if (course.classroom.isNotBlank()) {
-                Text(
-                    text = stringResource(R.string.agenda_label_classroom, course.classroom),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Spacer(Modifier.width(4.dp).fillMaxHeight().background(color, CircleShape))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
         }
     }
 }

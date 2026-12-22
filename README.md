@@ -1,4 +1,4 @@
-# JaySay 课程表 v3.4.50
+# JaySay 课程表 v3.4.52
 
 一款本地优先的 Android 课程表应用，支持 Excel/文本导入、多课表管理、日程列表、课程提醒、桌面小组件、日历导出、加密备份和历史恢复。
 
@@ -65,7 +65,7 @@ Windows 中文路径下不要通过 `org.gradle.jvmargs` 强制覆盖整个 Grad
 - Android 系统云备份和设备迁移均排除应用数据；换机请使用应用内“导出完整备份”。
 - 请勿在 Issue、日志或提交中上传真实课表、完整备份、签名密钥或本机路径。
 
-当前版本：`3.4.50`（versionCode 170）；新增周课表长按持续待机模式（支持拉长／缩短课程时长、双指协作跨周移动与平板双周左右栏双向自由操作），修复顶部按钮翻周与定位今天偶发闪回问题，并升级顶部导航为带物理弹性动效与本周高亮过渡的真胶囊组件、正圆形视图切换按钮（五天双柱／七天三柱图标区分）及上下等距对称周进度条。历史版本见 [GitHub Releases](https://github.com/JAYSAYlil/JaySayCourseTable/releases)。
+当前版本：`3.4.52`（versionCode 172）。[下载正式版](https://github.com/JAYSAYlil/JaySayCourseTable/releases/tag/v3.4.52)。本版统一设置、学期安排、课程详情与导入页面的分组样式，简化课表管理操作和课程编辑表单。设置、日程和主页搜索框统一了图文对齐方式，月视图滑动跨月时同步更新月份和课数。历史版本见 [GitHub Releases](https://github.com/JAYSAYlil/JaySayCourseTable/releases)。
 
 ## 自动化测试策略
 

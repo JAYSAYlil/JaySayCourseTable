@@ -88,7 +88,7 @@ class CourseEditorWeeksTest {
         open(original, withDelete = true)
         rule.onNodeWithTag("course-delete-button").assertTextEquals("删除本周")
         rule.onNodeWithTag("course-delete-button").performClick()
-        rule.onNodeWithText("只从第 1 周移除“测试周次课程”，其他周次不受影响。删除后可在提示条中撤销。").assertIsDisplayed()
+        rule.onNodeWithText("从第 1 周移除“测试周次课程”？").assertIsDisplayed()
         rule.onNodeWithText("确认删除").performClick()
         rule.runOnIdle { assertEquals(CourseEditScope.CURRENT_WEEK, deleted) }
     }
@@ -116,7 +116,7 @@ class CourseEditorWeeksTest {
             labelBounds.left >= buttonBounds.left && labelBounds.right <= buttonBounds.right
         )
         rule.onNodeWithTag("course-delete-button").performClick()
-        rule.onNodeWithText("将从第 1 周起移除“测试周次课程”的后续周次，第 1 周之前的周次不受影响。删除后可在提示条中撤销。")
+        rule.onNodeWithText("从第 1 周起移除“测试周次课程”及后续周次？")
             .assertIsDisplayed()
         rule.onNodeWithText("确认删除").performClick()
         rule.runOnIdle { assertEquals(CourseEditScope.FROM_CURRENT_WEEK, deleted) }
@@ -127,7 +127,7 @@ class CourseEditorWeeksTest {
         rule.onNodeWithTag("course-apply-to-all").performScrollTo().performClick().assertIsOn()
         rule.onNodeWithTag("course-delete-button").assertTextEquals("删除全部")
         rule.onNodeWithTag("course-delete-button").performClick()
-        rule.onNodeWithText("将删除“测试周次课程”的全部周次，删除后可在提示条中撤销。").assertIsDisplayed()
+        rule.onNodeWithText("删除“测试周次课程”的全部周次？").assertIsDisplayed()
         rule.onNodeWithText("确认删除").performClick()
         rule.runOnIdle { assertEquals(CourseEditScope.ALL_WEEKS, deleted) }
     }

@@ -75,7 +75,6 @@ fun HistoryScreen(
                 contentPadding = PaddingValues(horizontal = AppSpacing.screenH, vertical = AppSpacing.md),
                 verticalArrangement = Arrangement.spacedBy(AppSpacing.md)
             ) {
-                item { Text(stringResource(R.string.history_local_notice), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 items(snapshots, key = CourseSnapshotSummary::id) { snapshot ->
                     val interaction = remember { MutableInteractionSource() }
                     AppPanel(

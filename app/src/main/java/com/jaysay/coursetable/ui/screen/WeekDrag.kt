@@ -525,7 +525,12 @@ internal fun MoveScopeDialog(course: Course, week: Int, onDismiss: () -> Unit, o
         title = { Text(stringResource(R.string.course_move_title, course.courseName), maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(stringResource(R.string.course_move_target, TimeUtils.getDayName(course.dayOfWeek), course.startPeriod, course.endPeriod))
+                Text(
+                    stringResource(R.string.course_move_target, TimeUtils.getDayName(course.dayOfWeek), course.startPeriod, course.endPeriod),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
                 CourseEditScope.entries.forEach { option ->
                     val label = when (option) {
                         CourseEditScope.CURRENT_WEEK -> stringResource(R.string.course_move_current, week)
@@ -536,7 +541,7 @@ internal fun MoveScopeDialog(course: Course, week: Int, onDismiss: () -> Unit, o
                         scope = option
                     }, verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(selected = scope == option, onClick = null)
-                        Text(label, Modifier.padding(start = 12.dp))
+                        Text(label, Modifier.weight(1f).padding(start = 12.dp))
                     }
                 }
             }

@@ -20,22 +20,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.jaysay.coursetable.R
 import com.jaysay.coursetable.data.repository.TableData
 import com.jaysay.coursetable.ui.components.AppButton as Button
+import com.jaysay.coursetable.ui.components.AppDropdownMenu
+import com.jaysay.coursetable.ui.components.AppDropdownMenuItem
 import com.jaysay.coursetable.ui.components.AppIconButton as IconButton
 import com.jaysay.coursetable.ui.components.AppModalBottomSheet as ModalBottomSheet
 import com.jaysay.coursetable.ui.components.AppPanel
 import com.jaysay.coursetable.ui.components.AppTextButton as TextButton
 import com.jaysay.coursetable.ui.components.AppTextField as OutlinedTextField
 import com.jaysay.coursetable.ui.components.AppTopBar
+import com.jaysay.coursetable.ui.components.ConfirmationSheetTitle
 import com.jaysay.coursetable.ui.components.rememberSheetDismiss
 import com.jaysay.coursetable.ui.theme.*
-
-// 相邻课表面板之间的净间距（每项上下各留一半）。它同时是顶栏与第一张面板之间的目标间距。
-private val TablePanelGap = AppSpacing.md
-private val TablePanelInset = TablePanelGap / 2
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,15 +70,9 @@ fun TableManageScreen(
                         .padding(horizontal = AppSpacing.screenH).padding(bottom = AppSpacing.xl),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(
-                        Icons.Rounded.DeleteOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                    Text(
-                        stringResource(R.string.table_delete_dialog_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface
+                    ConfirmationSheetTitle(
+                        Icons.Rounded.DeleteOutline, MaterialTheme.colorScheme.error,
+                        stringResource(R.string.table_delete_dialog_title)
                     )
                     Text(
                         stringResource(R.string.table_delete_dialog_message, table.name, table.courses.size),
@@ -123,10 +117,9 @@ fun TableManageScreen(
     ) { pad ->
         Column(
             modifier = Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState())
+                .padding(horizontal = AppSpacing.screenH, vertical = AppSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.md)
         ) {
-            // 首张面板自带的 TablePanelInset 上内边距已经提供了一半间距，这里补上另一半，
-            // 于是「顶栏 → 第一张面板」的净间距 = 「相邻两张面板」的净间距 = TablePanelGap。
-            Spacer(Modifier.height(TablePanelInset))
             tables.forEachIndexed { idx, table ->
                 // key(idx) 让每行的编辑状态与课表身份绑定，删除/插入行时状态不会串位
                 key(idx) {
@@ -135,8 +128,7 @@ fun TableManageScreen(
 
                     val rowInteraction = remember { MutableInteractionSource() }
                     AppPanel(
-                        modifier = Modifier.padding(horizontal = AppSpacing.screenH, vertical = TablePanelInset)
-                            .pressScale(rowInteraction, 0.97f),
+                        modifier = Modifier.pressScale(rowInteraction, 0.97f),
                         selected = idx == activeIndex
                     ) {
                         Row(
@@ -146,7 +138,7 @@ fun TableManageScreen(
                                     indication = null,
                                     enabled = !table.archived
                                 ) { onSelect(idx) }
-                                .padding(AppSpacing.cardInner),
+                                .padding(start = AppSpacing.cardInner, end = 8.dp, top = 12.dp, bottom = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -173,38 +165,30 @@ fun TableManageScreen(
                                             value = editName, onValueChange = { editName = it },
                                             singleLine = true, modifier = Modifier.weight(1f)
                                         )
-                                        IconButton(onClick = {
+                                        IconButton(modifier = Modifier.size(40.dp), onClick = {
                                             onRename(idx, editName)
                                             editing = false
                                         }) { Icon(Icons.Rounded.Check, stringResource(R.string.table_confirm)) }
                                     } else {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(table.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                                            Text(table.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                                             Text(
                                                 stringResource(R.string.table_courses_count, table.courses.size) +
                                                     if (table.archived) stringResource(R.string.table_archived_suffix) else "",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
-                                        IconButton(onClick = {
+                                        IconButton(modifier = Modifier.size(40.dp), onClick = {
                                             editName = table.name; editing = true
                                         }) { Icon(Icons.Rounded.Edit, stringResource(R.string.table_edit), modifier = Modifier.size(20.dp)) }
 
-                                        IconButton(onClick = { onDuplicate(idx) }, modifier = Modifier.size(AppSizes.compactControl)) {
-                                            Icon(Icons.Rounded.ContentCopy, stringResource(R.string.table_duplicate_table), modifier = Modifier.size(20.dp))
-                                        }
-                                        IconButton(onClick = { onArchive(idx, !table.archived) }, modifier = Modifier.size(AppSizes.compactControl)) {
-                                            Icon(
-                                                if (table.archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
-                                                if (table.archived) stringResource(R.string.table_unarchive) else stringResource(R.string.table_archive),
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        if (tables.size > 1) {
-                                            IconButton(onClick = { pendingDeleteIndex = idx }, modifier = Modifier.size(AppSizes.control)) {
-                                                Icon(Icons.Rounded.Delete, stringResource(R.string.table_delete), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
-                                            }
-                                        }
+                                        TableActions(
+                                            archived = table.archived,
+                                            canDelete = tables.size > 1,
+                                            onDuplicate = { onDuplicate(idx) },
+                                            onArchive = { onArchive(idx, !table.archived) },
+                                            onDelete = { pendingDeleteIndex = idx }
+                                        )
                                     }
                                 }
                             }
@@ -213,12 +197,10 @@ fun TableManageScreen(
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
-
             // 添加课表按钮
             Button(
                 onClick = onAdd,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.screenH).height(AppSizes.control),
+                modifier = Modifier.fillMaxWidth().height(AppSizes.control),
                 shape = AppShapes.medium,
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
             ) {
@@ -226,8 +208,44 @@ fun TableManageScreen(
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.table_add_table), style = MaterialTheme.typography.labelLarge)
             }
+        }
+    }
+}
 
-            Spacer(Modifier.height(32.dp))
+@Composable
+private fun TableActions(
+    archived: Boolean,
+    canDelete: Boolean,
+    onDuplicate: () -> Unit,
+    onArchive: () -> Unit,
+    onDelete: () -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }, modifier = Modifier.size(40.dp)) {
+            Icon(Icons.Rounded.MoreHoriz, stringResource(R.string.overview_more_actions))
+        }
+        AppDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            val duplicate = stringResource(R.string.table_duplicate_table)
+            val archive = stringResource(if (archived) R.string.table_unarchive else R.string.table_archive)
+            AppDropdownMenuItem(
+                text = { Text(duplicate) },
+                leadingIcon = { Icon(Icons.Rounded.ContentCopy, duplicate) },
+                onClick = { expanded = false; onDuplicate() }
+            )
+            AppDropdownMenuItem(
+                text = { Text(archive) },
+                leadingIcon = { Icon(if (archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive, archive) },
+                onClick = { expanded = false; onArchive() }
+            )
+            if (canDelete) {
+                val delete = stringResource(R.string.table_delete)
+                AppDropdownMenuItem(
+                    text = { Text(delete, color = MaterialTheme.colorScheme.error) },
+                    leadingIcon = { Icon(Icons.Rounded.Delete, delete, tint = MaterialTheme.colorScheme.error) },
+                    onClick = { expanded = false; onDelete() }
+                )
+            }
         }
     }
 }

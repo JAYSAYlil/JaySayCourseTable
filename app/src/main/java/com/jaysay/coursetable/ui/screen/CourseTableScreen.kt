@@ -81,6 +81,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -413,27 +414,43 @@ fun CourseTableScreen(
     val monthAnchorIndex = monthIndexOf(monthAnchorDate)
     val monthCount = if (firstMonthStart == null || lastMonthStart == null) 1 else (monthIndexOf(lastMonthStart) + 1).coerceAtLeast(1)
     fun monthOf(index: Int): LocalDate = firstMonthStart?.plusMonths(index.toLong()) ?: monthAnchorDate
-    val monthCourseCount = remember(
-        viewMode, displayedCourses, monthAnchorDate, semesterStart, totalWeeks,
-        excludedWeekSet, dateExceptions
-    ) {
-        if (viewMode != ScheduleViewMode.MONTH || firstMonthStart == null) 0
-        else {
-            val prepared = ScheduleDateResolver.prepare(
-                displayedCourses, semesterStart, totalWeeks, excludedWeekSet, dateExceptions
-            )
-            // 统计本月实际上课节次（每天的课程条目总和，含同课程多班次）。
-            // 月视图重组（例如打开菜单）时复用结果，避免重复解析整月日期异常。
-            (0 until monthAnchorDate.lengthOfMonth()).sumOf { dayOffset ->
-                prepared.coursesOn(monthAnchorDate.plusDays(dayOffset.toLong())).size
+    val monthPagerState = key(firstMonthStart, monthCount) {
+        rememberPagerState(initialPage = monthAnchorIndex.coerceIn(0, monthCount - 1)) { monthCount }
+    }
+    var monthRequestSerial by remember { mutableIntStateOf(0) }
+    fun navigateToMonth(index: Int) {
+        val clamped = index.coerceIn(0, monthCount - 1)
+        monthAnchorEpoch = monthOf(clamped).toEpochDay()
+        monthRequestSerial++
+    }
+    val displayedMonthIndex = if (viewMode == ScheduleViewMode.MONTH && courses.isNotEmpty()) {
+        val serial = monthRequestSerial
+        rememberSyncedMonthPage(monthPagerState, monthAnchorIndex, serial, monthCount) { page ->
+            // 同帧已收到按钮命令时，旧手势的停稳回调不能覆盖新目标。
+            if (serial == monthRequestSerial) monthAnchorEpoch = monthOf(page).toEpochDay()
+        }
+    } else monthAnchorIndex.coerceIn(0, monthCount - 1)
+    val displayedMonthDate = monthOf(displayedMonthIndex)
+
+    val preparedSchedule = remember(displayedCourses, semesterStart, totalWeeks, excludedWeekSet, dateExceptions) {
+        ScheduleDateResolver.prepare(displayedCourses, semesterStart, totalWeeks, excludedWeekSet, dateExceptions)
+    }
+    val monthCourseCount = if (viewMode == ScheduleViewMode.MONTH && firstMonthStart != null) {
+        val monthCourseCounts = remember(preparedSchedule, firstMonthStart, monthCount) {
+            IntArray(monthCount) { index ->
+                val start = monthOf(index)
+                (0 until start.lengthOfMonth()).sumOf { offset ->
+                    preparedSchedule.coursesOn(start.plusDays(offset.toLong())).size
+                }
             }
         }
-    }
+        monthCourseCounts.getOrElse(displayedMonthIndex) { 0 }
+    } else 0
 
     val isTodayWeek = currentWeek == todayWeek
     // 浏览非今日日期（周/月/日视图各自口径）时，顶栏直接展示“回到今天”。
     val awayFromToday = when (viewMode) {
-        ScheduleViewMode.MONTH -> monthAnchorDate.withDayOfMonth(1) != today.withDayOfMonth(1)
+        ScheduleViewMode.MONTH -> displayedMonthDate != today.withDayOfMonth(1)
         ScheduleViewMode.DAY -> dayPreviewDate != today
         else -> currentWeek != todayWeek
     }
@@ -501,7 +518,7 @@ fun CourseTableScreen(
                 onLocateToday = {
                     // 月视图有独立的月份锚点；定位今天时同步月份，否则只回写周次不会改变月页。
                     if (viewMode == ScheduleViewMode.MONTH) {
-                        monthAnchorEpoch = today.withDayOfMonth(1).toEpochDay()
+                        navigateToMonth(monthIndexOf(today.withDayOfMonth(1)))
                     }
                     if (viewMode == ScheduleViewMode.DAY) {
                         // Controller 自己负责学期边界钳制；新的定位命令会立即打断旧手势/动画。
@@ -528,27 +545,27 @@ fun CourseTableScreen(
                 18.sp.toDp() * 2 + 13.sp.toDp()
             } + 28.dp else 58.dp
             val isCurrentPeriodHighlighted = if (viewMode == ScheduleViewMode.MONTH) {
-                monthAnchorDate.withDayOfMonth(1) == today.withDayOfMonth(1)
+                displayedMonthDate == today.withDayOfMonth(1)
             } else todayWeek > 0 && (if (viewMode == ScheduleViewMode.DAY) displayedWeek else currentWeek) == todayWeek
             val scheme = MaterialTheme.colorScheme
             val capsuleColor by animateColorAsState(
                 if (isCurrentPeriodHighlighted) scheme.primaryContainer.copy(alpha = if (dark) 0.92f else 0.88f)
-                else scheme.surfaceVariant.copy(alpha = if (dark) 0.76f else 0.62f), Motion.eased(240))
+                else scheme.surfaceVariant.copy(alpha = if (dark) 0.76f else 0.62f), Motion.eased(170))
             val borderColor by animateColorAsState(
                 if (isCurrentPeriodHighlighted) scheme.primary.copy(alpha = if (dark) 0.62f else 0.36f)
-                else scheme.outlineVariant.copy(alpha = 0.72f), Motion.eased(240))
-            val borderWidth by animateDpAsState(if (isCurrentPeriodHighlighted) 1.dp else 0.75.dp, Motion.eased(220))
+                else scheme.outlineVariant.copy(alpha = 0.72f), Motion.eased(170))
+            val borderWidth by animateDpAsState(if (isCurrentPeriodHighlighted) 1.dp else 0.75.dp, Motion.eased(170))
             val titleColor by animateColorAsState(
-                if (isCurrentPeriodHighlighted) scheme.onPrimaryContainer else scheme.onSurface, Motion.eased(220))
+                if (isCurrentPeriodHighlighted) scheme.onPrimaryContainer else scheme.onSurface, Motion.eased(170))
             val summaryColor by animateColorAsState(
-                if (isCurrentPeriodHighlighted) scheme.primary else scheme.onSurfaceVariant, Motion.eased(220))
+                if (isCurrentPeriodHighlighted) scheme.primary else scheme.onSurfaceVariant, Motion.eased(170))
             val previousPress = remember { MutableInteractionSource() }
             val nextPress = remember { MutableInteractionSource() }
             val leftPressed by previousPress.collectIsPressedAsState()
             val rightPressed by nextPress.collectIsPressedAsState()
             val pressDirection = rightPressed.compareTo(leftPressed).toFloat()
             val monthly = viewMode == ScheduleViewMode.MONTH
-            val periodIndex = if (monthly) monthAnchorIndex else displayedWeek
+            val periodIndex = if (monthly) displayedMonthIndex else displayedWeek
             WeekRow(preview, previewVisible, secondary = {
                 Navigation(navigationHeight, dark, todayWeek, pressDirection)
             }) {
@@ -572,7 +589,7 @@ fun CourseTableScreen(
                             onClick = {
                                 if (!drag.tracking) navigationHapticView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                                 if (viewMode == ScheduleViewMode.MONTH) {
-                                    monthAnchorEpoch = monthAnchorDate.minusMonths(1).toEpochDay()
+                                    navigateToMonth(displayedMonthIndex - 1)
                                 } else if (viewMode == ScheduleViewMode.DAY) {
                                     requestDayDate(dayPreviewDate.minusWeeks(1))
                                 } else {
@@ -580,7 +597,7 @@ fun CourseTableScreen(
                                 }
                             },
                             enabled = when (viewMode) {
-                                ScheduleViewMode.MONTH -> monthAnchorIndex > 0
+                                ScheduleViewMode.MONTH -> displayedMonthIndex > 0
                                 ScheduleViewMode.DAY -> displayedWeek > 1
                                 else -> currentWeek > 1
                             },
@@ -591,7 +608,7 @@ fun CourseTableScreen(
                                 Icons.Rounded.ChevronLeft,
                                 stringResource(if (viewMode == ScheduleViewMode.MONTH) R.string.month_prev_month else R.string.course_prev_week),
                                 tint = if (viewMode == ScheduleViewMode.MONTH) {
-                                    if (monthAnchorIndex > 0) weekControlTint else weekDisabledTint
+                                    if (displayedMonthIndex > 0) weekControlTint else weekDisabledTint
                                 } else if ((if (viewMode == ScheduleViewMode.DAY) displayedWeek else currentWeek) > 1) {
                                     weekControlTint
                                 } else weekDisabledTint,
@@ -601,7 +618,7 @@ fun CourseTableScreen(
 
                         val title = if (monthly) stringResource(
                             if (largeNavigationText) R.string.month_header_stacked else R.string.month_header_title,
-                            monthAnchorDate.year, monthAnchorDate.monthValue
+                            displayedMonthDate.year, displayedMonthDate.monthValue
                         ) else stringResource(R.string.course_week_number, displayedWeek)
                         val summary = if (monthly) stringResource(
                             if (largeNavigationText) R.string.month_course_count_short else R.string.month_course_count,
@@ -628,7 +645,7 @@ fun CourseTableScreen(
                             onClick = {
                                 if (!drag.tracking) navigationHapticView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                                 if (viewMode == ScheduleViewMode.MONTH) {
-                                    monthAnchorEpoch = monthAnchorDate.plusMonths(1).toEpochDay()
+                                    navigateToMonth(displayedMonthIndex + 1)
                                 } else if (viewMode == ScheduleViewMode.DAY) {
                                     requestDayDate(dayPreviewDate.plusWeeks(1))
                                 } else {
@@ -636,7 +653,7 @@ fun CourseTableScreen(
                                 }
                             },
                             enabled = when (viewMode) {
-                                ScheduleViewMode.MONTH -> monthAnchorIndex < monthCount - 1
+                                ScheduleViewMode.MONTH -> displayedMonthIndex < monthCount - 1
                                 ScheduleViewMode.DAY -> displayedWeek < totalWeeks
                                 else -> currentWeek < totalWeeks
                             },
@@ -647,7 +664,7 @@ fun CourseTableScreen(
                                 Icons.Rounded.ChevronRight,
                                 stringResource(if (viewMode == ScheduleViewMode.MONTH) R.string.month_next_month else R.string.course_next_week),
                                 tint = if (viewMode == ScheduleViewMode.MONTH) {
-                                    if (monthAnchorIndex < monthCount - 1) weekControlTint else weekDisabledTint
+                                    if (displayedMonthIndex < monthCount - 1) weekControlTint else weekDisabledTint
                                 } else if ((if (viewMode == ScheduleViewMode.DAY) displayedWeek else currentWeek) < totalWeeks) {
                                     weekControlTint
                                 } else weekDisabledTint,
@@ -904,31 +921,29 @@ fun CourseTableScreen(
                 if (mode == ScheduleViewMode.MONTH) {
                     // 月视图：左右滑动按月翻页，跨度为开学月份到学期最后一个月；
                     // 头部胶囊显示“某年某月”，月内课程格沿用周视图同口径。
-                    val monthPagerState = rememberPagerState(
-                        initialPage = monthAnchorIndex.coerceIn(0, monthCount - 1)
-                    ) { monthCount }
-                    SyncSchedulePager(monthPagerState, monthAnchorIndex, monthCount, active) { page ->
-                        monthAnchorEpoch = monthOf(page).toEpochDay()
-                    }
                     val monthFling = PagerDefaults.flingBehavior(
                         state = monthPagerState,
                         // 月视图同样保持“一次手势一页”，避免快速甩动越过月份后
                         // 外部锚点回写与 Pager 产生竞态。
                         pagerSnapDistance = PagerSnapDistance.atMost(1),
-                        snapAnimationSpec = spring(dampingRatio = 1f, stiffness = 520f),
+                        snapAnimationSpec = spring(dampingRatio = 0.92f, stiffness = 620f),
                         decayAnimationSpec = exponentialDecay(frictionMultiplier = 8f)
                     )
                     HorizontalPager(
                         state = monthPagerState,
                         flingBehavior = monthFling,
                         modifier = Modifier.fillMaxSize().testTag("month-swipe-area"),
-                        // 月份页面内容是纯快照，关闭额外预加载可避免页面重组时复用旧月份状态。
-                        beyondViewportPageCount = 0,
+                        beyondViewportPageCount = 1,
                         key = { page -> monthOf(page).toEpochDay() }
                     ) { page ->
                         val pageMonthStart = monthOf(page)
                         MonthGrid(
-                            modifier = Modifier.fillMaxSize().testTag("month-grid"),
+                            // 相邻页只预热布局，避免重叠日期在无障碍树中重复出现。
+                            modifier = Modifier.fillMaxSize().then(
+                                if (page == monthPagerState.currentPage) Modifier.testTag("month-grid")
+                                else Modifier.clearAndSetSemantics { }
+                            ),
+                            preparedSchedule = preparedSchedule,
                             courses = displayedCourses,
                             courseColors = colorMap,
                             monthStart = pageMonthStart,
@@ -1144,12 +1159,6 @@ private fun WeekPagerSection(
                                 ),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                stringResource(R.string.course_week_suspended_hint),
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }

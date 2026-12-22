@@ -3,6 +3,10 @@
 package com.jaysay.coursetable.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -19,6 +23,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -36,7 +42,10 @@ import androidx.compose.ui.semantics.error
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.jaysay.coursetable.ui.theme.AppShapes
 import com.jaysay.coursetable.ui.theme.Motion
 import com.jaysay.coursetable.ui.theme.pressScale
@@ -196,6 +205,73 @@ fun AppAssistChip(onClick: () -> Unit, label: @Composable () -> Unit, modifier: 
     }
 }
 
+@Composable
+fun AppSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholderText: String,
+    clearContentDescription: String,
+    modifier: Modifier = Modifier,
+    clearButtonTestTag: String? = null,
+    onClear: () -> Unit = { onValueChange("") }
+) {
+    val scheme = MaterialTheme.colorScheme
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val outline by animateColorAsState(
+        if (focused) scheme.primary else Color.Transparent, Motion.eased(160), label = "searchBorder"
+    )
+    val fill by animateColorAsState(
+        if (focused) scheme.primary.copy(alpha = 0.08f) else scheme.surfaceVariant,
+        Motion.eased(160), label = "searchFill"
+    )
+    val searchStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 20.sp)
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier.defaultMinSize(minHeight = 46.dp).clip(AppShapes.input)
+            .background(fill).border(1.25.dp, outline, AppShapes.input),
+        interactionSource = source,
+        singleLine = true,
+        textStyle = searchStyle.copy(color = scheme.onSurface),
+        cursorBrush = SolidColor(scheme.primary),
+        decorationBox = { innerTextField ->
+            Row(
+                Modifier.fillMaxWidth().defaultMinSize(minHeight = 46.dp).padding(start = 14.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Search, contentDescription = null, tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty()) {
+                        Text(placeholderText, style = searchStyle, color = scheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    innerTextField()
+                }
+                Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = value.isNotEmpty(),
+                        enter = scaleIn(Motion.snappy(), 0.7f) + fadeIn(Motion.eased(120)),
+                        exit = scaleOut(Motion.exitEased(90), 0.7f) + fadeOut(Motion.exitEased(90))
+                    ) {
+                        AppIconButton(
+                            onClick = onClear,
+                            modifier = Modifier.size(34.dp).then(
+                                if (clearButtonTestTag != null) Modifier.testTag(clearButtonTestTag) else Modifier
+                            )
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = clearContentDescription,
+                                tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+    )
+}
+
 /** Stable inset labels and soft fields; labels never float or cut through an outline. */
 @Composable
 fun AppTextField(value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier,
@@ -236,17 +312,23 @@ fun AppTextField(value: String, onValueChange: (String) -> Unit, modifier: Modif
         keyboardActions = keyboardActions, singleLine = singleLine, maxLines = maxLines, minLines = minLines,
         cursorBrush = SolidColor(if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary),
         decorationBox = { input ->
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.Center) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = if (singleLine) Arrangement.Center else Arrangement.Top
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     leadingIcon?.invoke()
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        CompositionLocalProvider(LocalContentColor provides if (isError) MaterialTheme.colorScheme.error
-                            else MaterialTheme.colorScheme.onSurfaceVariant) {
-                            if (label != null) ProvideTextStyle(MaterialTheme.typography.labelSmall) { label() }
+                        if (label != null) {
+                            CompositionLocalProvider(LocalContentColor provides if (isError) scheme.error else scheme.onSurfaceVariant) {
+                                ProvideTextStyle(MaterialTheme.typography.labelMedium) { label() }
+                            }
                         }
-                        Box {
-                            if (value.isEmpty()) CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
-                                placeholder?.invoke()
+                        Box(contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart) {
+                            if (value.isEmpty() && placeholder != null) {
+                                ProvideTextStyle(textStyle.merge(TextStyle(color = scheme.onSurfaceVariant))) {
+                                    placeholder()
+                                }
                             }
                             input()
                         }

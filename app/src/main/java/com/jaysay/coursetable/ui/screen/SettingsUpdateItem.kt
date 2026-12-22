@@ -25,10 +25,7 @@ import androidx.compose.ui.res.stringResource
 
 /** 设置页更新检查条目，独立于设置页其它偏好分区，避免网络状态与表单状态互相耦合。 */
 internal fun createUpdateCheckSettingsItem(context: Context): SettingsItem = SettingsItem(
-    keywords = listOf(
-        context.getString(R.string.settings_check_update),
-        context.getString(R.string.settings_check_update_subtitle)
-    )
+    keywords = listOf(context.getString(R.string.settings_check_update))
 ) {
     UpdateCheckSettingsContent(context)
 }
@@ -41,7 +38,6 @@ private fun UpdateCheckSettingsContent(context: Context) {
     SettingsActionRow(
         icon = Icons.Rounded.SystemUpdateAlt,
         title = stringResource(R.string.settings_check_update),
-        subtitle = stringResource(R.string.settings_check_update_subtitle),
         enabled = !checkingUpdate,
         onClick = {
             checkingUpdate = true
@@ -63,7 +59,7 @@ private fun UpdateCheckSettingsContent(context: Context) {
             title = {
                 Text(
                     when {
-                        result.error != null -> stringResource(R.string.settings_update_failed, result.error)
+                        result.error != null -> stringResource(R.string.settings_update_failed)
                         hasNewer -> stringResource(R.string.settings_update_available, result.latestVersion.orEmpty(), currentVersion)
                         else -> stringResource(R.string.settings_update_latest, currentVersion)
                     },
@@ -71,11 +67,8 @@ private fun UpdateCheckSettingsContent(context: Context) {
                     fontWeight = FontWeight.Bold
                 )
             },
-            text = {
-                Text(
-                    result.error ?: stringResource(R.string.settings_check_update_subtitle),
-                    style = MaterialTheme.typography.bodyMedium
-                )
+            text = if (result.error == null) null else {
+                { Text(result.error, style = MaterialTheme.typography.bodyMedium) }
             },
             confirmButton = {
                 if (hasNewer && result.releaseUrl != null) {

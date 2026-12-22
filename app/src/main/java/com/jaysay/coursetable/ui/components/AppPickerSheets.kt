@@ -364,12 +364,7 @@ private fun NumberWheel(
                 val centered by remember(listState, index, itemHeightPx) { derivedStateOf { distance < 0.5f } }
                 val foreground by animateColorAsState(if (centered) MaterialTheme.colorScheme.primary else
                     MaterialTheme.colorScheme.onSurfaceVariant, Motion.eased(120), label = "wheelText")
-                Text(
-                    text = "%02d  %s".format(value, suffix),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = foreground,
-                    textAlign = TextAlign.Center,
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(AppSizes.compactControl)
@@ -378,9 +373,17 @@ private fun NumberWheel(
                             alpha = 1f - 0.62f * fraction
                             scaleX = 1.04f - 0.14f * fraction
                             scaleY = scaleX
-                        }
-                        .padding(top = 11.dp)
-                )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "%02d  %s".format(value, suffix),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = foreground,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         }
     }
