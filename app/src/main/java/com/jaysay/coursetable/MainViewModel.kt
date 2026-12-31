@@ -41,7 +41,9 @@ data class MainUiState(
     /** 非空时必须持续展示，且所有普通持久化入口处于只读保护。 */
     val persistentDataError: String? = null,
     /** Optimistic presentation only; tables always contains the last confirmed data. */
-    val pendingViewModes: Map<Int, ScheduleViewMode> = emptyMap()
+    val pendingViewModes: Map<Int, ScheduleViewMode> = emptyMap(),
+    // 会话内身份，重命名、移动下标时保持不变。恢复整份数据时重新分配，不写入 JSON。
+    internal val tableKeys: List<Any> = List(tables.size) { Any() }
 ) {
     val activeTable: TableData get() {
         val table = tables.getOrElse(activeTableIndex) { TableData.placeholder() }
@@ -49,6 +51,30 @@ data class MainUiState(
     }
     val courses: List<Course> get() = activeTable.courses
     val isReadOnly: Boolean get() = persistentDataError != null
+}
+
+internal class LastLiveTableException : IllegalStateException()
+
+private fun Map<Int, ScheduleViewMode>.afterRemoving(index: Int) =
+    minus(index).mapKeys { (i, _) -> if (i > index) i - 1 else i }
+
+internal fun MainUiState.afterDeleting(index: Int): MainUiState {
+    require(index in tables.indices)
+    val survivor = if (index != activeTableIndex) activeTableIndex else {
+        (index - 1 downTo 0).firstOrNull { !tables[it].archived }
+            ?: (index + 1..tables.lastIndex).firstOrNull { !tables[it].archived }
+            ?: throw LastLiveTableException()
+    }
+    val active = if (survivor > index) survivor - 1 else survivor
+    val table = tables[survivor]
+    return copy(
+        tables = tables.filterIndexed { i, _ -> i != index },
+        tableKeys = tableKeys.filterIndexed { i, _ -> i != index },
+        activeTableIndex = active,
+        preferences = preferences.copy(activeTableIndex = active),
+        currentWeek = if (index == activeTableIndex) TimeUtils.todayWeek(table.semesterStart, table.totalWeeks) else currentWeek,
+        pendingViewModes = pendingViewModes.afterRemoving(index)
+    )
 }
 
 /**
@@ -69,7 +95,10 @@ class MainViewModel @JvmOverloads constructor(
     var state by mutableStateOf(MainUiState())
         private set
 
-    /** 配置变更期间保留待确认导入；不写入磁盘，也不塞进系统 Bundle。 */
+    // The picker grant lives only for this flow. Do not persist the URI to course files.
+    internal var pendingSheets by mutableStateOf<Pair<android.net.Uri, List<String>>?>(null)
+
+    /** Keep the preview across rotations. ImportDraftStore restores it after process death. */
     var stagedCourseImport by mutableStateOf<ExcelParser.ParseResult?>(null)
         private set
 
@@ -78,10 +107,8 @@ class MainViewModel @JvmOverloads constructor(
 
     init {
         viewModelScope.launch {
-            val tablesResult = runCatching { repository.loadAllTables() }
-            tablesResult.onSuccess { tables ->
-                // 偏好文件损坏不代表课表损坏；退回默认偏好，避免误锁课程数据。
-                val preferences = runCatching { preferencesManager.load() }.getOrDefault(AppPreferences())
+            val tablesResult = runCatching { repository.loadPair() }
+            tablesResult.onSuccess { (tables, preferences) ->
                 val requested = preferences.activeTableIndex.coerceIn(tables.indices)
                 val active = requested.takeIf { !tables[it].archived }
                     ?: tables.indexOfFirst { !it.archived }.takeIf { it >= 0 }
@@ -146,16 +173,17 @@ class MainViewModel @JvmOverloads constructor(
     }
 
     fun updateActiveTable(table: TableData, onError: (Throwable) -> Unit = {}) {
-        val targetIndex = state.activeTableIndex
-        launchWrite(onError) {
+        launchTableWrite(state.activeTableIndex, onError) { targetIndex ->
             // 设置页只负责学期和节次配置；保留可能在排队写入期间变化的课程、名称和视图状态。
             val updated = mutateTable(targetIndex) { current ->
                 table.copy(
                     name = current.name,
                     courses = current.courses,
-                    viewMode = current.viewMode
+                    viewMode = current.viewMode,
+                    archived = current.archived,
+                    archivedAt = current.archivedAt
                 )
-            } ?: return@launchWrite
+            } ?: return@launchTableWrite
             state = if (state.activeTableIndex == targetIndex) {
                 val safeTable = updated[targetIndex]
                 state.copy(tables = updated, currentWeek = state.currentWeek.coerceIn(1, safeTable.totalWeeks))
@@ -173,27 +201,24 @@ class MainViewModel @JvmOverloads constructor(
     fun setScheduleViewMode(mode: ScheduleViewMode, onError: (Throwable) -> Unit = {}) {
         val targetIndex = state.activeTableIndex
         if (state.tables.getOrNull(targetIndex) == null || state.activeTable.viewMode == mode) return
-        val request = viewModeWrites.begin(targetIndex)
+        val key = state.tableKeys[targetIndex]
+        val request = viewModeWrites.begin(key)
         state = state.copy(pendingViewModes = state.pendingViewModes + (targetIndex to mode))
         launchWrite({ error ->
-            if (viewModeWrites.finish(targetIndex, request)) {
+            if (viewModeWrites.finish(key, request)) {
                 // Removing the preview reveals the last successful save, not an earlier failed preview.
-                state = state.copy(pendingViewModes = state.pendingViewModes - targetIndex)
+                state = state.copy(pendingViewModes = state.pendingViewModes - state.tableKeys.indexOf(key))
                 onError(error)
             }
         }) {
-            if (!viewModeWrites.isCurrent(targetIndex, request)) return@launchWrite
-            val updated = mutateTable(targetIndex) { it.copy(viewMode = mode) } ?: return@launchWrite
-            state = state.copy(tables = updated)
-            if (viewModeWrites.finish(targetIndex, request)) {
-                state = state.copy(pendingViewModes = state.pendingViewModes - targetIndex)
-            }
+            if (!viewModeWrites.isCurrent(key, request)) return@launchWrite
+            val index = state.tableKeys.indexOf(key)
+            val updated = mutateTable(index) { it.copy(viewMode = mode) } ?: return@launchWrite
+            val nextPending = if (viewModeWrites.finish(key, request)) {
+                state.pendingViewModes - index
+            } else state.pendingViewModes
+            state = state.copy(tables = updated, pendingViewModes = nextPending)
         }
-    }
-
-    private fun invalidateViewModePreviews() {
-        viewModeWrites.invalidateAll()
-        state = state.copy(pendingViewModes = emptyMap())
     }
 
     fun updateCourses(
@@ -201,10 +226,9 @@ class MainViewModel @JvmOverloads constructor(
         onComplete: () -> Unit = {},
         onError: (Throwable) -> Unit = {}
     ) {
-        val targetIndex = state.activeTableIndex
-        launchWrite(onError) {
+        launchTableWrite(state.activeTableIndex, onError) { targetIndex ->
             val updated = mutateTable(targetIndex) { it.copy(courses = transform(it.courses)) }
-                ?: return@launchWrite
+                ?: return@launchTableWrite
             state = state.copy(tables = updated)
             onComplete()
         }
@@ -215,19 +239,20 @@ class MainViewModel @JvmOverloads constructor(
         onComplete: (ImportMergeResult) -> Unit,
         onError: (Throwable) -> Unit = {}
     ) {
-        val targetIndex = state.activeTableIndex
-        launchWrite(onError) {
-            val courses = state.tables.getOrNull(targetIndex)?.courses ?: return@launchWrite
-            val result = CourseMerger.mergeImported(courses, imported)
+        launchTableWrite(state.activeTableIndex, onError) { targetIndex ->
+            val courses = state.tables.getOrNull(targetIndex)?.courses ?: return@launchTableWrite
+            val result = kotlinx.coroutines.withContext(Dispatchers.Default) {
+                CourseMerger.mergeImported(courses, imported)
+            }
             val updated = mutateTable(targetIndex) { it.copy(courses = result.courses) }
-                ?: return@launchWrite
+                ?: return@launchTableWrite
             state = state.copy(tables = updated)
             onComplete(result)
         }
     }
 
-    fun selectTable(index: Int, onError: (Throwable) -> Unit = {}) = launchWrite(onError) {
-        if (index !in state.tables.indices || state.tables[index].archived) return@launchWrite
+    fun selectTable(index: Int, onError: (Throwable) -> Unit = {}) = launchTableWrite(index, onError) { index ->
+        if (index !in state.tables.indices || state.tables[index].archived) return@launchTableWrite
         val preferences = state.preferences.copy(activeTableIndex = index)
         preferencesManager.save(preferences)
         val table = state.tables[index]
@@ -238,25 +263,16 @@ class MainViewModel @JvmOverloads constructor(
         )
     }
 
-    fun deleteTable(index: Int, onError: (Throwable) -> Unit = {}) = launchWrite(onError) {
-        if (state.tables.size <= 1 || index !in state.tables.indices) return@launchWrite
-        if (!state.tables[index].archived && state.tables.count { !it.archived } <= 1) {
-            throw IllegalStateException("至少需要保留一张使用中的课表")
-        }
-        val tables = state.tables.toMutableList().also { it.removeAt(index) }
-        val preferredActive = when {
-            index < state.activeTableIndex -> state.activeTableIndex - 1
-            state.activeTableIndex >= tables.size -> tables.lastIndex
-            else -> state.activeTableIndex
-        }.coerceAtLeast(0)
-        val active = preferredActive.takeIf { it in tables.indices && !tables[it].archived }
-            ?: tables.indexOfFirst { !it.archived }
-        val preferences = state.preferences.copy(activeTableIndex = active)
-        repository.saveAllTables(tables)
-        preferencesManager.save(preferences)
-        invalidateViewModePreviews()
-        state = state.copy(tables = tables, preferences = preferences, activeTableIndex = active)
-        locateToday()
+    fun deleteTable(index: Int, onError: (Throwable) -> Unit = {}) = launchTableWrite(index, onError) { index ->
+        val next = state.afterDeleting(index)
+        val committed = repository.saveTogether(next.tables, next.preferences)
+        viewModeWrites.discard(state.tableKeys[index])
+        // 写盘期间仍可切换视图和周次。只淘汰被删课表的请求，其他预览随课表移动。
+        state = next.copy(
+            tables = committed,
+            pendingViewModes = state.pendingViewModes.afterRemoving(index),
+            currentWeek = if (index == state.activeTableIndex) next.currentWeek else state.currentWeek
+        )
     }
 
     fun addTable(onError: (Throwable) -> Unit = {}) = launchWrite(onError) {
@@ -266,19 +282,19 @@ class MainViewModel @JvmOverloads constructor(
             semesterStart = TimeUtils.currentWeekStartDate()
         )
         repository.saveAllTables(tables)
-        state = state.copy(tables = tables)
+        state = state.copy(tables = tables, tableKeys = state.tableKeys + Any())
     }
 
-    fun renameTable(index: Int, name: String, onError: (Throwable) -> Unit = {}) = launchWrite(onError) {
-        if (index !in state.tables.indices) return@launchWrite
+    fun renameTable(index: Int, name: String, onError: (Throwable) -> Unit = {}) = launchTableWrite(index, onError) { index ->
+        if (index !in state.tables.indices) return@launchTableWrite
         val tables = state.tables.toMutableList()
         tables[index] = tables[index].copy(name = name.trim().ifEmpty { "课表${index + 1}" })
         repository.saveAllTables(tables)
         state = state.copy(tables = tables)
     }
 
-    fun duplicateTable(index: Int, onError: (Throwable) -> Unit = {}) = launchWrite(onError) {
-        val source = state.tables.getOrNull(index) ?: return@launchWrite
+    fun duplicateTable(index: Int, onError: (Throwable) -> Unit = {}) = launchTableWrite(index, onError) { index ->
+        val source = state.tables.getOrNull(index) ?: return@launchTableWrite
         val copy = source.copy(
             name = "${source.name} 副本",
             archived = false,
@@ -286,14 +302,14 @@ class MainViewModel @JvmOverloads constructor(
         )
         val tables = state.tables + copy
         repository.saveAllTables(tables)
-        state = state.copy(tables = tables)
+        state = state.copy(tables = tables, tableKeys = state.tableKeys + Any())
     }
 
-    fun setTableArchived(index: Int, archived: Boolean, onError: (Throwable) -> Unit = {}) = launchWrite(onError) {
-        val target = state.tables.getOrNull(index) ?: return@launchWrite
-        if (target.archived == archived) return@launchWrite
+    fun setTableArchived(index: Int, archived: Boolean, onError: (Throwable) -> Unit = {}) = launchTableWrite(index, onError) { index ->
+        val target = state.tables.getOrNull(index) ?: return@launchTableWrite
+        if (target.archived == archived) return@launchTableWrite
         if (archived && state.tables.count { !it.archived } <= 1) {
-            throw IllegalStateException("至少需要保留一张使用中的课表")
+            throw LastLiveTableException()
         }
         val tables = state.tables.toMutableList()
         tables[index] = target.copy(
@@ -303,10 +319,10 @@ class MainViewModel @JvmOverloads constructor(
         var active = state.activeTableIndex
         if (archived && active == index) active = tables.indexOfFirst { !it.archived }
         val preferences = state.preferences.copy(activeTableIndex = active)
-        repository.saveAllTables(tables)
-        preferencesManager.save(preferences)
-        state = state.copy(tables = tables, preferences = preferences, activeTableIndex = active)
-        locateToday()
+        val committed = repository.saveTogether(tables, preferences)
+        val week = if (active == state.activeTableIndex) state.currentWeek
+            else TimeUtils.todayWeek(tables[active].semesterStart, tables[active].totalWeeks)
+        state = state.copy(tables = committed, preferences = preferences, activeTableIndex = active, currentWeek = week)
     }
 
     fun refreshHistory(onError: (Throwable) -> Unit = {}) = viewModelScope.launch {
@@ -322,15 +338,17 @@ class MainViewModel @JvmOverloads constructor(
 
     fun restoreHistory(id: String, onComplete: () -> Unit = {}, onError: (Throwable) -> Unit = {}) =
         launchWrite(onError, allowWhenReadOnly = true) {
-            val tables = repository.restoreSnapshot(id)
+            val tables = repository.snapshotTables(id)
             val active = state.activeTableIndex.coerceIn(tables.indices).takeIf { !tables[it].archived }
                 ?: tables.indexOfFirst { !it.archived }.takeIf { it >= 0 } ?: 0
             val preferences = state.preferences.copy(activeTableIndex = active)
-            preferencesManager.save(preferences)
+            repository.saveTogether(tables, preferences, restoring = true)
             writeProtection.unlockAfterValidatedRestore()
-            invalidateViewModePreviews()
+            viewModeWrites.invalidateAll()
             state = state.copy(
                 tables = tables,
+                tableKeys = List(tables.size) { Any() },
+                pendingViewModes = emptyMap(),
                 preferences = preferences,
                 activeTableIndex = active,
                 currentWeek = TimeUtils.todayWeek(tables[active].semesterStart, tables[active].totalWeeks),
@@ -347,29 +365,17 @@ class MainViewModel @JvmOverloads constructor(
         onComplete: () -> Unit,
         onError: (Throwable) -> Unit = {}
     ) = launchWrite(onError, allowWhenReadOnly = true) {
-        val previous = state
-        val wasReadOnly = writeProtection.isReadOnly
         val active = backup.preferences.activeTableIndex.coerceIn(backup.tables.indices)
+            .takeUnless { backup.tables[it].archived } ?: backup.tables.indexOfFirst { !it.archived }
         val preferences = backup.preferences.copy(activeTableIndex = active)
-        try {
-            repository.restoreValidatedTables(backup.tables)
-            preferencesManager.save(preferences)
-        } catch (error: Throwable) {
-            // 两个文件任一写入失败时尽力回滚，避免出现“课表已换、偏好未换”的半恢复状态。
-            // 数据损坏保护中绝不能用内存中的空占位课表覆盖磁盘；此时保留已恢复结果供重启读取。
-            if (!wasReadOnly) {
-                runCatching { repository.saveAllTables(previous.tables) }
-                    .onFailure(error::addSuppressed)
-                runCatching { preferencesManager.save(previous.preferences) }
-                    .onFailure(error::addSuppressed)
-            }
-            throw error
-        }
+        repository.saveTogether(backup.tables, preferences, restoring = true)
         val table = backup.tables[active]
         writeProtection.unlockAfterValidatedRestore()
-        invalidateViewModePreviews()
+        viewModeWrites.invalidateAll()
         state = state.copy(
             tables = backup.tables,
+            tableKeys = List(backup.tables.size) { Any() },
+            pendingViewModes = emptyMap(),
             preferences = preferences,
             activeTableIndex = active,
             currentWeek = TimeUtils.todayWeek(table.semesterStart, table.totalWeeks),
@@ -388,6 +394,15 @@ class MainViewModel @JvmOverloads constructor(
         updated[index] = transform(updated[index])
         if (tableWriter != null) tableWriter.invoke(updated) else repository.saveAllTables(updated)
         return updated
+    }
+
+    // 排队期间可能已删除前一行或恢复备份。锁内重新定位，绝不能把操作套在同下标的新课表上。
+    private fun launchTableWrite(index: Int, onError: (Throwable) -> Unit, block: suspend (Int) -> Unit): kotlinx.coroutines.Job {
+        val key = state.tableKeys.getOrNull(index)
+        return launchWrite(onError) {
+            val current = state.tableKeys.indexOf(key)
+            if (current >= 0) block(current)
+        }
     }
 
     private fun launchWrite(

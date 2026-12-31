@@ -215,7 +215,7 @@ object AiChatCompletionsClient {
         return uri.toURL()
     }
 
-    fun complete(endpoint: AiEndpoint, workbookText: String): String {
+    fun complete(endpoint: AiEndpoint, workbookText: String, call: AiConnectionCall = AiConnectionCall()): String {
         if (endpoint.apiKey.isBlank() || endpoint.apiKey.length > 512 || endpoint.apiKey.any(Char::isISOControl)) throw AiConversionException("API Key 格式无效")
         if (endpoint.model.isBlank() || endpoint.model.length > 160) throw AiConversionException("模型名称不能为空且长度不能超过 160 个字符")
         val url = validateEndpoint(endpoint.url)
@@ -231,8 +231,11 @@ object AiChatCompletionsClient {
             setRequestProperty("Accept", "application/json")
             setFixedLengthStreamingMode(body.toByteArray(Charsets.UTF_8).size)
         }
+        call.attach(connection)
         try {
-            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            call.checkCancelled()
+            connection.outputStream.use { call.checkCancelled(); it.write(body.toByteArray(Charsets.UTF_8)) }
+            call.checkCancelled()
             val status = connection.responseCode
             if (status in 300..399) throw AiConversionException("接口拒绝重定向，请填写最终 HTTPS 接口地址")
             if (status == 401 || status == 403) throw AiConversionException("接口认证失败，请检查 API Key 和权限")
@@ -242,12 +245,14 @@ object AiChatCompletionsClient {
             val length = connection.getHeaderFieldLong("Content-Length", -1)
             if (length > MAX_RESPONSE_BYTES) throw AiConversionException("接口响应超过 1 MB，已拒绝处理")
             val bytes = stream.use { readLimited(it, MAX_RESPONSE_BYTES) }
+            call.checkCancelled()
             return parseResponseContent(bytes)
         } catch (error: AiConversionException) {
             throw error
         } catch (_: Exception) {
             throw AiConversionException("网络连接失败或接口响应格式不正确，请检查连接后重试")
         } finally {
+            call.detach(connection)
             connection.disconnect()
         }
     }

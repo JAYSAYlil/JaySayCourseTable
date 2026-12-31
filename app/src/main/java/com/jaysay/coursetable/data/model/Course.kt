@@ -303,6 +303,8 @@ object CourseMerger {
         val result = CourseSeriesIds.ensure(existing).toMutableList()
         val indexByIdentity = result.mapIndexed { index, course -> course.importIdentityKey to index }
             .toMap().toMutableMap()
+        val knownWeeks = result.groupBy(Course::importIdentityKey)
+            .mapValuesTo(mutableMapOf()) { (_, rows) -> rows.flatMap(Course::weeks).toMutableSet() }
         var added = 0
         var merged = 0
         var skipped = 0
@@ -311,20 +313,22 @@ object CourseMerger {
             val normalizedIncoming = incoming.copy(
                 weeks = incoming.weeks.filter { it > 0 }.distinct().sorted()
             ).withStableSeriesId()
-            val existingIndex = indexByIdentity[normalizedIncoming.importIdentityKey]
+            val key = normalizedIncoming.importIdentityKey
+            val seen = knownWeeks.getOrPut(key) { mutableSetOf() }
+            val fresh = normalizedIncoming.weeks.filter { seen.add(it) }
+            if (fresh.isEmpty()) {
+                skipped++
+                return@forEach
+            }
+            val existingIndex = indexByIdentity[key]
             if (existingIndex == null) {
                 indexByIdentity[normalizedIncoming.importIdentityKey] = result.size
                 result.add(normalizedIncoming)
                 added++
             } else {
                 val current = result[existingIndex]
-                val mergedWeeks = (current.weeks + normalizedIncoming.weeks).filter { it > 0 }.distinct().sorted()
-                if (mergedWeeks == current.weeks.distinct().sorted()) {
-                    skipped++
-                } else {
-                    result[existingIndex] = current.copy(weeks = mergedWeeks)
-                    merged++
-                }
+                result[existingIndex] = current.copy(weeks = (current.weeks + fresh).distinct().sorted())
+                merged++
             }
         }
 

@@ -132,16 +132,18 @@ internal fun DayChipRow(
 /**
  * 周进度标尺：4dp 圆角轨道 + 品牌双色（primary → tertiary）渐变填充，
  * 当前周位置带一枚柔光圆点，替代原先 2dp 单色细条；深浅色各自取材。
+ * 通过 [progressProvider] 在 DrawScope 读取动画值，切周时只重绘不重组。
  */
 @Composable
-internal fun WeekProgressRuler(progress: Float, modifier: Modifier = Modifier) {
+internal fun WeekProgressRuler(progressProvider: () -> Float, modifier: Modifier = Modifier) {
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.4f
     val fillStart = MaterialTheme.colorScheme.primary
     val fillEnd = MaterialTheme.colorScheme.tertiary
+    val fillBrush = remember(fillStart, fillEnd) { Brush.horizontalGradient(listOf(fillStart, fillEnd)) }
     val trackColor = if (dark) Color.White.copy(alpha = 0.14f)
     else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
-    val clamped = progress.coerceIn(0f, 1f)
     Canvas(modifier.height(RulerHeight)) {
+        val clamped = progressProvider().coerceIn(0f, 1f)
         val barHeight = 4.dp.toPx()
         val centerY = RulerCenter.toPx()
         val barTop = centerY - barHeight / 2f
@@ -154,7 +156,7 @@ internal fun WeekProgressRuler(progress: Float, modifier: Modifier = Modifier) {
         if (clamped > 0f) {
             val fillWidth = max(size.width * clamped, barHeight)
             drawRoundRect(
-                brush = Brush.horizontalGradient(listOf(fillStart, fillEnd)),
+                brush = fillBrush,
                 topLeft = Offset(0f, barTop),
                 size = Size(fillWidth, barHeight),
                 cornerRadius = CornerRadius(barHeight / 2f)
@@ -165,6 +167,11 @@ internal fun WeekProgressRuler(progress: Float, modifier: Modifier = Modifier) {
             drawCircle(color = fillStart, radius = 3.dp.toPx(), center = Offset(headX, centerY))
         }
     }
+}
+
+@Composable
+internal fun WeekProgressRuler(progress: Float, modifier: Modifier = Modifier) {
+    WeekProgressRuler(progressProvider = { progress }, modifier = modifier)
 }
 
 /** 停课/特殊安排提示条：展示周状态摘要，点击进入学期安排。 */

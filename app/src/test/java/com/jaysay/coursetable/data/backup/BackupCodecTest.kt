@@ -19,6 +19,9 @@ class BackupCodecTest {
             tables = listOf(TableData("我的课表", listOf(course()), viewMode = ScheduleViewMode.WORK_WEEK)),
             preferences = AppPreferences(
                 themeMode = ThemeMode.DARK,
+                themeAccent = com.jaysay.coursetable.data.preferences.ThemeAccent.BLUE,
+                weekCardCompactInfo = true,
+                hideTimeSlots = true,
                 activeTableIndex = 0,
                 customBackgroundOverlayEnabled = false
             )
@@ -121,4 +124,22 @@ class BackupCodecTest {
         notes = "私人备注",
         seriesId = "series-1"
     )
+
+    @Test fun sanitizedMakeupAndFreeTextArePrivate() {
+        val c = course()
+        val item = com.jaysay.coursetable.data.model.ScheduleDateException("private-id", "2026-02-25",
+            com.jaysay.coursetable.data.model.ScheduleExceptionType.MAKEUP, c.seriesKey, c, "private-title")
+        val table = TableData("private-name", listOf(c), dateExceptions = listOf(item), weekLabels = mapOf(1 to "private-label"))
+        val json = BackupCodec.encode(BackupData(listOf(table), AppPreferences()), true)
+        listOf("private-", "教师甲", "教室A", "私人备注", "series-1", "C001").forEach { assertFalse(json.contains(it)) }
+        val makeup = JSONObject(json).getJSONArray("tables").getJSONObject(0).getJSONArray("dateExceptions").getJSONObject(0)
+        assertEquals("sanitized-0-0", makeup.getString("courseSeriesKey"))
+        assertEquals("sanitized-0-0", makeup.getJSONObject("makeupCourse").getString("seriesId"))
+    }
+
+    @Test fun exportCanAlwaysBeReadAtTableLimit() {
+        fun data(size: Int) = BackupData(List(size) { TableData("T", emptyList()) }, AppPreferences())
+        assertEquals(50, BackupCodec.decode(BackupCodec.encode(data(50))).tables.size)
+        assertThrows(IllegalArgumentException::class.java) { BackupCodec.encode(data(51)) }
+    }
 }

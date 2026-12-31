@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.jaysay.coursetable.data.model.ScheduleViewMode
 import org.junit.Rule
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -74,17 +75,16 @@ class MainActivitySmokeTest {
             composeRule.onAllNodesWithTag("course-table-screen").fetchSemanticsNodes().isNotEmpty()
         }
 
+        if (composeRule.onAllNodesWithTag("view-mode-button").fetchSemanticsNodes().isEmpty()) {
+            addCourse("视图切换", "1", "2")
+        }
         composeRule.onNodeWithTag("view-mode-button").performClick()
         composeRule.onNodeWithTag("view-mode-work_week").performClick()
-        composeRule.waitUntil(timeoutMillis = 8_000) {
-            composeRule.onAllNodesWithText("五天").fetchSemanticsNodes().isNotEmpty()
-        }
+        waitForMode(ScheduleViewMode.WORK_WEEK)
 
         composeRule.activityRule.scenario.recreate()
 
-        composeRule.waitUntil(timeoutMillis = 8_000) {
-            composeRule.onAllNodesWithText("五天").fetchSemanticsNodes().isNotEmpty()
-        }
+        waitForMode(ScheduleViewMode.WORK_WEEK)
     }
 
     @Test
@@ -191,9 +191,7 @@ class MainActivitySmokeTest {
         // 测试进程会保留上一次人工/自动测试选择的视图；固定到七天视图后再验证网格滚动恢复。
         composeRule.onNodeWithTag("view-mode-button").performClick()
         composeRule.onNodeWithTag("view-mode-week").performClick()
-        composeRule.waitUntil(timeoutMillis = 8_000) {
-            composeRule.onAllNodesWithText("七天").fetchSemanticsNodes().isNotEmpty()
-        }
+        waitForMode(ScheduleViewMode.WEEK)
 
         val cardDescription = "$courseName，点击查看详情"
         val currentCard = hasContentDescription(cardDescription) and
@@ -311,6 +309,13 @@ class MainActivitySmokeTest {
         val restoredText = composeRule.onNodeWithTag("paste-import-input")
             .fetchSemanticsNode().config[SemanticsProperties.EditableText].text
         assertTrue(restoredText.contains("虚构课程"))
+    }
+
+    private fun waitForMode(mode: ScheduleViewMode) {
+        val description = composeRule.activity.getString(R.string.course_view_mode_current_desc, mode.label)
+        val button = hasTestTag("view-mode-button") and hasContentDescription(description)
+        composeRule.waitUntil(8_000) { composeRule.onAllNodes(button).fetchSemanticsNodes().size == 1 }
+        composeRule.onNode(button).assertIsDisplayed()
     }
 
     private fun addCourse(courseName: String, startPeriod: String, endPeriod: String) {

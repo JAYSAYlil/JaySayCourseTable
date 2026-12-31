@@ -30,7 +30,6 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
-import java.util.Calendar
 import kotlin.math.roundToInt
 
 /** 桌面小组件：支持双向自由拉伸，按宽高档位自适应单行横幅、紧凑双行与多行展开布局。 */
@@ -108,11 +107,10 @@ open class CourseWidgetProvider : AppWidgetProvider() {
         val active = WidgetScheduleLoader.loadActive(context)
         // 小组件按强调色选主题包装布局；文字色由宿主配置解析 values/values-night。
         val accent = WidgetAccent.accentOf(context)
-        val today = LocalDate.now()
+        val now = LocalDateTime.now()
+        val today = now.toLocalDate()
         val tomorrow = today.plusDays(1)
-        val nowMinute = Calendar.getInstance().let {
-            it.get(Calendar.HOUR_OF_DAY) * 60 + it.get(Calendar.MINUTE)
-        }
+        val nowMinute = now.hour * 60 + now.minute
         val todaySchedule = active?.let {
             WidgetScheduleBuilder.build(it.table, it.tableIndex, today, afterMinute = nowMinute)
         }

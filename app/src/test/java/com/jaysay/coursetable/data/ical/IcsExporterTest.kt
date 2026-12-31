@@ -152,4 +152,14 @@ class IcsExporterTest {
         assertTrue(!ics.contains("DTSTART:20260223T080000"))
         assertTrue(ics.contains("DTSTART:20260224T080000"))
     }
+
+    @Test fun sameDayMakeupHasStableDistinctUid() {
+        val item = ScheduleDateException("exception-1", "2026-02-23", ScheduleExceptionType.MAKEUP,
+            course.seriesKey, course.copy(startPeriod = 3, endPeriod = 3))
+        val table = TableData("T", listOf(course), semesterStart = "2026-02-23", dateExceptions = listOf(item))
+        fun ids() = IcsExporter.export(table, Instant.EPOCH).lines().filter { it.startsWith("UID:") }
+        assertEquals(3, ids().distinct().size)
+        assertEquals(ids(), ids())
+        assertTrue("UID:series-1-20260223@jaysay-coursetable" in ids())
+    }
 }

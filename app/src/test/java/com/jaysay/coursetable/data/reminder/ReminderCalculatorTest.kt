@@ -41,6 +41,17 @@ class ReminderCalculatorTest {
         seriesId = seriesId
     )
 
+    @Test fun nextReminderUsesTriggerOrderAndDropsExpiredTriggers() {
+        val prefs = com.jaysay.coursetable.data.preferences.AppPreferences(reminderEnabled = true)
+        val date = LocalDate.of(2026, 2, 23)
+        val first = CourseInstance(course("A", listOf(1), 1).copy(reminderMinutesOverride = 1), 1, date, 480, 525)
+        val second = CourseInstance(course("B", listOf(1), 1).copy(reminderMinutesOverride = 60), 1, date, 535, 580)
+        val both = listOf(first, second)
+        assertEquals(second, ReminderCalculator.nextReminder(both, prefs, date.atTime(7, 54))?.first)
+        assertEquals(first, ReminderCalculator.nextReminder(both, prefs, date.atTime(7, 55))?.first)
+        assertEquals(null, ReminderCalculator.nextReminder(both, prefs, date.atTime(7, 59)))
+    }
+
     @Test
     fun computesDateAndMinutesForWeek() {
         val instances = ReminderCalculator.courseInstances(
@@ -154,5 +165,20 @@ class ReminderCalculatorTest {
             LocalDate.of(2026, 2, 23).atTime(7, 30),
             ReminderCalculator.reminderAt(instance, 30)
         )
+    }
+
+    @Test fun makeupOutsideSemesterIsStillScheduled() {
+        val date = LocalDate.parse("2027-02-01")
+        val item = com.jaysay.coursetable.data.model.ScheduleDateException("late", date.toString(),
+            com.jaysay.coursetable.data.model.ScheduleExceptionType.MAKEUP, makeupCourse = course("X", listOf(1), 1))
+        val planned = ReminderCalculator.upcomingInstances(emptyList(), "2026-09-07", 20, periods, date, 7, exceptions = listOf(item))
+        assertEquals(date, planned.single().date)
+    }
+
+    @Test fun longHolidayStillSchedulesFirstDayAndAllItsAlarms() {
+        val today = LocalDate.parse("2026-09-07")
+        val dates = listOf(20L, 20L, 21L).map(today::plusDays)
+        assertEquals(dates.take(2), dates.asSequence().windowOrNextDay(today, 8) { it })
+        assertEquals(listOf(today), (listOf(today) + dates).asSequence().windowOrNextDay(today, 8) { it })
     }
 }

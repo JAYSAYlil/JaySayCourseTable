@@ -10,6 +10,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.core.content.ContextCompat
@@ -42,6 +43,15 @@ class TodayState internal constructor(private val clock: () -> LocalDate) : Stat
         if (now != state.value) state.value = now
     }
 }
+
+val LocalTodayState = staticCompositionLocalOf<State<LocalDate>?> { null }
+
+/**
+ * 复用宿主提供的共享“今天”状态，避免子页面/Pager 每页重复注册 BroadcastReceiver 和生命周期观察者。
+ * 在未注入宿主时（例如独立 Compose 预览或组件测试）自动回退到 [rememberToday]。
+ */
+@Composable
+fun rememberSharedToday(): State<LocalDate> = LocalTodayState.current ?: rememberToday()
 
 /**
  * 提供当前自然日：跨午夜、回到前台、系统日期或时区变化后自动校准。

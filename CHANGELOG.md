@@ -1,5 +1,25 @@
 # 版本变更记录
 
+## v3.4.53（公开发布）— 2026-12-31
+
+- 引入 Rust 离线课表矩阵识别引擎（`offline-import/`，生成 4 ABI `liboffline_grid.so`，支持 Android 15 16 KiB 页对齐），在本地无联网条件下自动识别常见网格课表并保留既有 `.xls/.xlsx` 解析链路与体积预算。
+- 完成两轮全应用性能优化与 Compose 稳定性治理，重点修复切换课表视图掉帧与翻页不跟手：
+  - 主课表翻页：抽离 `EmptyCellsLayer`（仅订阅 `settledPage`）、`MonthPageSemanticsBox` 与 `ScheduleTopChrome`，消除滑过中线时的整页重组、140 个空白格同步拆装及顶栏状态对下方 `HorizontalPager` 的重组牵连；周/日/月视图首帧延迟预热邻页。
+  - 渲染层与手势：`CourseCard` 合并 `.shadow + .clip` 为单层 `graphicsLayer`；`WeekDrag.cardInput` 去除常驻 `SideEffect` 与平时态图形层；`pressScale` 改为懒分配 `ModifierNodeElement`；`WeekProgressRuler` 与 `capsuleMotion` 动画读取下沉至绘制/图层阶段。
+  - 详情、日程与通用控件：`CourseDetailScreen` 下拉手势 0 重组；`AgendaScreen` 去除 `IntrinsicSize.Min` 双重测量并新增 `AgendaListCalculator.filterGroups` 内存过滤；`AppPanel` 静态态零动画；`NativeControls`、`AppPickerSheets`、`SettingsScreen`、`CourseEditDialog`、`AiExcelConvertScreen` 隔离重组作用域并将动画值下沉。
+  - 数据层与启动：`CourseRepository` 增加磁盘原文实例缓存；`AppShortcuts.installOnce` 迁离冷启动主线程；`ScheduleGrid` 与 `CourseWidgetProvider` 用 `LocalTime.now()` 替换 `Calendar.getInstance()`；热路径 `Regex` / `DateTimeFormatter` 全部预编译或缓存。全量 Compose Compiler 报告保持 0 non-skippable。
+- 数据格式保持 `schemaVersion 4`，包名 `com.jaysay.coursetable` 与兼容升级签名保持不变；版本推进为 `3.4.53` / `versionCode 173`。
+- 课表管理删除修复与全面审查加固：
+  - 修复删除当前选中课表后不立即消失、未自动选中上一个未归档课表的问题：`TableManageScreen` 确认后立即触发 `onDelete` 并以会话内 `tableKeys` 稳定行身份；`MainViewModel.afterDeleting` 优先选择上一个未归档课表（无上方时顺延下一个）并由 `launchTableWrite` 锁内重定位防止并发写错目标；`MainActivity` 在 `Screen.TABLE_MANAGE` 显式订阅 `model.state` 并通过资源文案提示最后一张使用中课表不可删除；`rememberSheetDismiss` 捕获 `hide()` 取消异常防止吞掉确认回调；`ViewModeWriteGate` 改按 `tableKey` 追踪请求。
+  - 修复多项审查发现的隐藏 Bug：`AppPickerSheets.NumberWheel` 改用非去重当前值 `snapshotFlow` 与 `rememberUpdatedState`，修复重复滚动后确定丢失新值；`ChineseCalendarUtils` 缓存与 `ThreadLocal` 绑定 `ZoneId` 防止切换时区后农历偏移；`CourseRepository.saveTogether` 事务失败回滚后清空内存缓存且不在解析后重读文件绑定原文；`ScheduleNavigation` 月视图课程数副标题增加宽度约束与居中对齐，修复窄屏/大字体溢出；`AiExcelConvertScreen` 重复选择当前供应商时不再误清空已填接口/模型/Key；`WeekDrag` 返回键改为完整 `resetInteraction()`；`AppShortcuts` 文案迁入 `strings.xml` 并检查 `setDynamicShortcuts` 返回值；`MappedTextScheduleParser` / `MinimalXlsxReader` / `ReminderCalculator` 补齐边界校验、SAX 流式共享字符串与跨日窗口修正。
+- 优化周视图快速翻页顶部胶囊实时响应（`CourseTableScreen.kt` / `ScheduleNavigation.kt`）：
+  - 将周视图 `weekPagerState` 提升至 `CourseTableScreen`（仅持有引用，顶层与 `HorizontalPager` 页 lambda 组合期零读取滑动状态），在 `ScheduleTopChrome` 独立作用域内通过新增的 `WeekRequests` + `WeekPagerSync` + `SyncWeekPager` 直接订阅 `weekPagerState.currentPage`，跨过页面中线即刻实时更新顶部胶囊标题、课程数、本周高亮、进度标尺、校历提示条、星期表头、回今日按钮与左右箭头及触觉反馈，停稳后一次性回写外部 `currentWeek`。
+  - 严格隔离连续点击异步回流（避免 `1 → 2 → 3` 期间滞后的 `sourceWeek = 2` 回流覆写目标周）、支持显式命令序号打断惯性与旧动画防闪回、从日/月视图或空课表切回静默对齐、拖课期间优先显示 `drag.week` 且锚定 Pager、双栏右栏继续仅基于停稳周次计算，并关闭固定尺寸胶囊 `PeriodTitle` 的多余尺寸动画测量（`using null`）。
+- 全面恢复性能改造中丢失或受损的动效（保持零 Bug 与 `non_skippable = 0`）：
+  - 恢复停课周/校历提示条（`CalendarContextStrip`）、周进度标尺（`WeekProgressRuler`）与日视图星期选择条（`DayChipRow`）的 `AnimatedVisibility` 弹性展开/收起及淡入淡出动画，退出收起期间缓存上次有效内容避免先闪变常规周。
+  - 恢复主课表视图切换的 `scaleIn(Motion.interactive(), 0.985f)` 弹性微缩放淡入，七天 ↔ 五天互切在保持单一 `HorizontalPager` 的前提下以 GPU 图层 `Animatable` 还原微缩放淡入，并保留淡出前列数；恢复周页内停课空态 / 搜索无结果 / 网格间的 `AnimatedContent` 淡入淡出。
+  - 修复详情页反向 Hero 飞行两处回归：返回时优先绑定本次点击卡片实例（防止相邻周预热卡片覆写坐标飞偏），下拉关闭时按需从 `headerCoords` 实时读取松手位置实现零重组无缝接续飞回；`PressScaleNode` 将图层开关移入 placement 阶段消除按下/松手子树重测；恢复 `AppPickerSheets` 日期数字绘制期颜色平滑渐变。
+
 ## v3.4.52（公开发布）— 2026-12-22
 
 - 设置、日程和主页搜索框共用同一行高与图标布局，输入和清除时保持高度稳定。统一表单标签、开关、滚轮和弹窗按钮的对齐方式，多行备注与粘贴内容从顶部开始。

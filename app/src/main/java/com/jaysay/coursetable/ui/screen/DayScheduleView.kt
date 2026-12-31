@@ -2,6 +2,7 @@ package com.jaysay.coursetable.ui.screen
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,11 +18,13 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
@@ -36,9 +39,12 @@ import com.jaysay.coursetable.data.model.ScheduleViewMode
 import com.jaysay.coursetable.data.preferences.PeriodTime
 import com.jaysay.coursetable.ui.theme.Motion
 import com.jaysay.coursetable.util.TimeUtils
-import com.jaysay.coursetable.util.rememberToday
+import com.jaysay.coursetable.util.rememberSharedToday
+import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
+
+private val DAY_SINGLE_LISTS = Array(7) { listOf(it + 1) }
 
 /**
  * 日视图的唯一导航模型。
@@ -167,21 +173,31 @@ internal fun DaySchedulePager(
     hideTimeSlots: Boolean = false,
     semesterStart: String,
     excludedWeekSet: Set<Int>,
-    dateExceptions: List<ScheduleDateException>
+    dateExceptions: List<ScheduleDateException>,
+    preparedSchedule: ScheduleDateResolver.Prepared? = null,
+    containerWidth: Dp? = null
 ) {
-    // 跨午夜、回到前台或时区变化后自动校准：只影响今日列高亮与今日徽标，
-    // 不改变 Pager 当前页与滚动位置。
-    val today = rememberToday().value
-    val todayWeek = TimeUtils.semesterWeekOrNull(semesterStart, totalWeeks, today) ?: -1
-    // 翻页共享同一纵向滚动状态：翻到相邻一天时停在上一天的阅读位置，与周视图一致；
-    // 离开主界面（课程详情/设置）再返回同样恢复原位置。
+    // 复用宿主共享的“今天”状态，避免每次切日视图重复注册 BroadcastReceiver IPC。
+    val today = rememberSharedToday().value
+    val todayWeek = remember(semesterStart, totalWeeks, today) {
+        TimeUtils.semesterWeekOrNull(semesterStart, totalWeeks, today) ?: -1
+    }
+    val resolvedPrepared = preparedSchedule ?: remember(displayedCourses, semesterStart, totalWeeks, excludedWeekSet, dateExceptions) {
+        ScheduleDateResolver.prepare(displayedCourses, semesterStart, totalWeeks, excludedWeekSet, dateExceptions)
+    }
+    // 首帧渲染完成且空闲一小段时间后再预热左右邻页，兼顾切换视图首帧轻快与翻页 0ms 跟手。
+    var preloadNeighbors by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        delay(220)
+        preloadNeighbors = true
+    }
     val scrollState = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
     val dayFling = PagerDefaults.flingBehavior(
         state = controller.pagerState,
         pagerSnapDistance = PagerSnapDistance.atMost(1),
-        // 甩动是动量手势：沿用项目的轻微惯性弹簧；定位按钮仍使用无过冲交互弹簧。
-        snapAnimationSpec = Motion.momentum(),
-        decayAnimationSpec = exponentialDecay(frictionMultiplier = 12f)
+        snapAnimationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),
+        decayAnimationSpec = exponentialDecay(frictionMultiplier = 2.4f)
     )
 
     HorizontalPager(
@@ -190,30 +206,17 @@ internal fun DaySchedulePager(
         modifier = modifier
             .testTag("day-swipe-area")
             .semantics { stateDescription = controller.settledDate.toString() },
-        // 日页包含完整的节次网格；预加载相邻页会同时创建两套重型网格，
-        // 在中低端设备上会把横向手势拖入布局预算。Pager 仍会绘制当前可见的
-        // 邻页部分，但不再额外保留视口外页面。
-        beyondViewportPageCount = 0,
+        beyondViewportPageCount = if (preloadNeighbors) 1 else 0,
         key = { page -> controller.dateForPage(page).toEpochDay() }
     ) { page ->
         val date = controller.dateForPage(page)
         val week = TimeUtils.semesterWeekOrNull(semesterStart, totalWeeks, date) ?: 1
-        val dayCourses = remember(
-            displayedCourses,
-            date,
-            semesterStart,
-            totalWeeks,
-            excludedWeekSet,
-            dateExceptions
-        ) {
-            ScheduleDateResolver.coursesOn(
-                displayedCourses,
-                semesterStart,
-                totalWeeks,
-                excludedWeekSet,
-                dateExceptions,
-                date
-            ).map { it.copy(course = it.course.copy(dayOfWeek = date.dayOfWeek.value)) }
+        val dow = date.dayOfWeek.value
+        val dayCourses = remember(resolvedPrepared, date, dow) {
+            resolvedPrepared.coursesOn(date).map { entry ->
+                if (entry.course.dayOfWeek == dow) entry
+                else entry.copy(course = entry.course.copy(dayOfWeek = dow))
+            }
         }
         Column(
             modifier = Modifier
@@ -224,7 +227,7 @@ internal fun DaySchedulePager(
             TableGrid(
                 courses = dayCourses,
                 colorMap = colorMap,
-                visibleDays = listOf(date.dayOfWeek.value),
+                visibleDays = DAY_SINGLE_LISTS[dow - 1],
                 timeWidth = timeWidth,
                 cellHeight = cellHeight,
                 currentWeek = week,
@@ -237,7 +240,9 @@ internal fun DaySchedulePager(
                 viewMode = ScheduleViewMode.DAY,
                 hasCustomBackground = hasCustomBackground,
                 weekCardCompactInfo = weekCardCompactInfo,
-                hideTimeSlots = hideTimeSlots
+                hideTimeSlots = hideTimeSlots,
+                containerWidth = containerWidth,
+                emptyCellsEnabled = { page == controller.pagerState.settledPage }
             )
         }
     }

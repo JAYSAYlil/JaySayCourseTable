@@ -27,6 +27,7 @@ import com.jaysay.coursetable.R
 import com.jaysay.coursetable.ui.theme.AppShapes
 import com.jaysay.coursetable.ui.theme.Motion
 import com.jaysay.coursetable.ui.theme.pressScale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -50,7 +51,11 @@ fun rememberSheetDismiss(sheetState: SheetState): (() -> Unit) -> Unit {
                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
                     try {
                         withContext(NonCancellable) {
-                            sheetState.hide()
+                            try {
+                                sheetState.hide()
+                            } catch (_: CancellationException) {
+                                // 另一个手势可中断 hide 自身，即使父作用域不可取消。仍完成已确认的动作。
+                            }
                             action()
                         }
                     } finally {

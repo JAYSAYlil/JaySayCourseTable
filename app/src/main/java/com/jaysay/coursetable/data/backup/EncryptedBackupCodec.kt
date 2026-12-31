@@ -21,7 +21,7 @@ object EncryptedBackupCodec {
     private const val SALT_BYTES = 16
     private const val IV_BYTES = 12
     private const val TAG_BITS = 128
-    private const val MAX_ENVELOPE_BYTES = 12 * 1024 * 1024
+    const val MAX_ENVELOPE_BYTES = 14 * 1024 * 1024
 
     fun isEncrypted(text: String): Boolean = runCatching {
         JSONObject(text).optString("format") == FORMAT
@@ -52,7 +52,9 @@ object EncryptedBackupCodec {
             .put("cipher", CIPHER)
             .put("iv", Base64.getEncoder().encodeToString(iv))
             .put("ciphertext", Base64.getEncoder().encodeToString(ciphertext))
-            .toString(2)
+            .toString().also {
+                require(it.toByteArray(Charsets.UTF_8).size <= MAX_ENVELOPE_BYTES) { "加密备份文件过大" }
+            }
     }
 
     fun decode(text: String, password: CharArray): BackupData {

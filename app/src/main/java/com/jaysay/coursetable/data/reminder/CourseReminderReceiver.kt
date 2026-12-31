@@ -14,7 +14,6 @@ import androidx.core.content.ContextCompat
 import com.jaysay.coursetable.R
 import com.jaysay.coursetable.data.model.ScheduleDateResolver
 import com.jaysay.coursetable.data.repository.CourseRepository
-import com.jaysay.coursetable.data.preferences.PreferencesManager
 import com.jaysay.coursetable.data.preferences.ThemeAccent
 import com.jaysay.coursetable.util.TimeUtils
 import kotlinx.coroutines.CoroutineScope
@@ -49,10 +48,7 @@ class CourseReminderReceiver : BroadcastReceiver() {
             if (intent.action == ACTION_MUTE_TODAY) ReminderSuppression.muteToday(context, tableIndex)
             else if (week > 0) ReminderSuppression.muteWeek(context, tableIndex, week)
             if (notificationId >= 0) NotificationManagerCompat.from(context).cancel(notificationId)
-            val preferences = runCatching { PreferencesManager(context).load() }.getOrDefault(
-                com.jaysay.coursetable.data.preferences.AppPreferences()
-            )
-            val tables = runCatching { CourseRepository(context).loadAllTables() }.getOrNull() ?: return
+            val (tables, preferences) = runCatching { CourseRepository(context).loadPair() }.getOrNull() ?: return
             ReminderScheduler.rescheduleAll(context, tables, preferences)
             return
         }
@@ -67,10 +63,7 @@ class CourseReminderReceiver : BroadcastReceiver() {
             ReminderEventKind.valueOf(intent.getStringExtra(ReminderScheduler.EXTRA_EVENT_KIND).orEmpty())
         }.getOrDefault(ReminderEventKind.START)
 
-        val preferences = runCatching { PreferencesManager(context).load() }.getOrDefault(
-            com.jaysay.coursetable.data.preferences.AppPreferences()
-        )
-        val tables = runCatching { CourseRepository(context).loadAllTables() }.getOrNull() ?: return
+        val (tables, preferences) = runCatching { CourseRepository(context).loadPair() }.getOrNull() ?: return
         if (preferences.activeTableIndex != tableIndex) return
         val table = tables.getOrNull(tableIndex) ?: return
         // 校验该课程在本周确实仍有课（用户删除/修改后旧闹钟不得再打扰）。
@@ -81,7 +74,10 @@ class CourseReminderReceiver : BroadcastReceiver() {
             table.excludedWeeks.toSet(),
             table.dateExceptions,
             instanceDate
-        ).map { it.course }
+        ).filter { resolved ->
+            !intent.hasExtra(ReminderScheduler.EXTRA_EXCEPTION_ID) ||
+                resolved.exceptionId == intent.getStringExtra(ReminderScheduler.EXTRA_EXCEPTION_ID)
+        }.map { it.course }
         val validCourse = resolvedCourses.firstOrNull { course ->
             val currentStartMinute = table.periods.getOrNull(course.startPeriod - 1)?.start
                 ?.let(TimeUtils::parseMinuteOfDay)
@@ -106,7 +102,9 @@ class CourseReminderReceiver : BroadcastReceiver() {
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
         if (canNotify) {
-            val id = notificationId(tableIndex, seriesKey, week, eventKind)
+            val exceptionId = intent.getStringExtra(ReminderScheduler.EXTRA_EXCEPTION_ID)
+            val id = "$tableIndex|$seriesKey|$instanceDate|$eventKind|$startMinute|$endMinute|$exceptionId"
+                .hashCode() and Int.MAX_VALUE
             val notification = buildNotification(
                 context, title, info, startMinute, endMinute, eventKind, tableIndex, seriesKey, week, id,
                 preferences.themeAccent
@@ -143,9 +141,9 @@ class CourseReminderReceiver : BroadcastReceiver() {
             .addAction(0, "今天不再提醒", suppressionIntent(
                 context, ACTION_MUTE_TODAY, tableIndex, week, seriesKey, notificationId
             ))
-            .addAction(0, "本周暂停", suppressionIntent(
+            .apply { if (week > 0) addAction(0, "本周暂停", suppressionIntent(
                 context, ACTION_MUTE_WEEK, tableIndex, week, seriesKey, notificationId
-            ))
+            )) }
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
@@ -160,7 +158,7 @@ class CourseReminderReceiver : BroadcastReceiver() {
         notificationId: Int
     ): PendingIntent = PendingIntent.getBroadcast(
         context,
-        "$action|$tableIndex|$week|$seriesKey".hashCode(),
+        "$action|$tableIndex|$week|$seriesKey|$notificationId".hashCode(),
         Intent(context, CourseReminderReceiver::class.java).apply {
             this.action = action
             putExtra(ReminderScheduler.EXTRA_TABLE_INDEX, tableIndex)
@@ -169,13 +167,6 @@ class CourseReminderReceiver : BroadcastReceiver() {
         },
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
-
-    private fun notificationId(
-        tableIndex: Int,
-        seriesKey: String,
-        week: Int,
-        eventKind: ReminderEventKind
-    ): Int = "$tableIndex|$seriesKey|$week|$eventKind".hashCode()
 
     private companion object {
         const val ACTION_MUTE_TODAY = "com.jaysay.coursetable.action.MUTE_REMINDERS_TODAY"

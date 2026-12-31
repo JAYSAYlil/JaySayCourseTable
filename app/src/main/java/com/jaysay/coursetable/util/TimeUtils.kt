@@ -5,11 +5,18 @@ import java.time.LocalDate
 import java.time.DayOfWeek
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
+import java.time.format.DecimalStyle
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 object TimeUtils {
+    private val INVALID_DATE_SENTINEL = Any()
+    private val semesterStartCache = ConcurrentHashMap<String, Any>()
+    private val refDateFormatterCache = ConcurrentHashMap<Locale, DateTimeFormatter>()
+    private val fallbackSemesterDate = LocalDate.of(2026, 2, 23)
+    private const val MAX_CACHE_SIZE = 64
 
     /** 课表周统一从周一开始；用于兼容旧版曾保存的周中“开学日期”。 */
     fun weekStart(date: LocalDate): LocalDate =
@@ -18,10 +25,17 @@ object TimeUtils {
     fun currentWeekStartDate(): String = weekStart(LocalDate.now()).toString()
 
     /** 解析并归一化学期起点；非法日期返回 null。 */
-    fun semesterWeekStartOrNull(value: String): LocalDate? = try {
-        weekStart(LocalDate.parse(value))
-    } catch (_: DateTimeParseException) {
-        null
+    fun semesterWeekStartOrNull(value: String): LocalDate? {
+        val cached = semesterStartCache[value]
+        if (cached != null) return cached as? LocalDate
+        val parsed = try {
+            weekStart(LocalDate.parse(value))
+        } catch (_: DateTimeParseException) {
+            null
+        }
+        if (semesterStartCache.size >= MAX_CACHE_SIZE) semesterStartCache.clear()
+        semesterStartCache[value] = parsed ?: INVALID_DATE_SENTINEL
+        return parsed
     }
 
     /** 某学期周次、星期对应的自然日。 */
@@ -56,8 +70,15 @@ object TimeUtils {
      */
     fun refDate(week: Int, dayOfWeek: Int, semesterStart: String, locale: Locale = Locale.getDefault()): String {
         val date = semesterDateOrNull(semesterStart, week, dayOfWeek)
-            ?: LocalDate.of(2026, 2, 23).plusDays((week - 1L) * 7L + dayOfWeek - 1L)
-        return date.format(DateTimeFormatter.ofPattern("M/d", locale))
+            ?: fallbackSemesterDate.plusDays((week - 1L) * 7L + dayOfWeek - 1L)
+        if (DecimalStyle.of(locale).zeroDigit == '0') {
+            return "${date.monthValue}/${date.dayOfMonth}"
+        }
+        val formatter = refDateFormatterCache.getOrPut(locale) {
+            if (refDateFormatterCache.size >= MAX_CACHE_SIZE) refDateFormatterCache.clear()
+            DateTimeFormatter.ofPattern("M/d", locale)
+        }
+        return date.format(formatter)
     }
 
     /**
@@ -81,10 +102,12 @@ object TimeUtils {
         return semesterWeekOf(semesterStart, LocalDate.now())?.coerceIn(1, safeTotalWeeks) ?: 1
     }
 
+    private val DAY_OF_WEEK_PATTERN = Regex("^(?:星期|周)?([1-7一二三四五六日天])$")
+
     /** Parse day string like "星期一" or "周一" to Int 1-7 */
     fun parseDayOfWeekOrNull(dayStr: String): Int? {
         val s = dayStr.trim()
-        val token = Regex("^(?:星期|周)?([1-7一二三四五六日天])$")
+        val token = DAY_OF_WEEK_PATTERN
             .matchEntire(s)?.groupValues?.get(1)?.firstOrNull() ?: return null
         return when (token) {
             '1', '一' -> 1

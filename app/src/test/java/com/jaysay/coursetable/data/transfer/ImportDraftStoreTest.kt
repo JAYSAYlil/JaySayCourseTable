@@ -19,7 +19,7 @@ class ImportDraftStoreTest {
         val directory = Files.createTempDirectory("import-draft-test").toFile()
         try {
             val store = ImportDraftStore.forTest(directory.resolve("draft.json"))
-            val draft = ExcelParser.ParseResult(listOf(course), listOf("第2行需要确认"))
+            val draft = ExcelParser.ParseResult(listOf(course), listOf("第2行需要确认"), listOf("R2C4"))
             store.save(draft)
             assertEquals(draft, store.load())
             store.clear()

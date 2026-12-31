@@ -48,7 +48,9 @@ fun HistoryScreen(
             icon = { Icon(Icons.Rounded.History, null) },
             title = { Text(stringResource(R.string.history_restore_title)) },
             text = {
-                Text(stringResource(R.string.history_restore_summary, diff.addedCourses, diff.modifiedCourses, diff.deletedCourses))
+                if (diff.currentUnavailable) {
+                    Text(stringResource(R.string.history_current_unavailable, snapshot.tableCount, snapshot.courseCount))
+                } else Text(stringResource(R.string.history_restore_summary, diff.addedCourses, diff.modifiedCourses, diff.deletedCourses))
             },
             confirmButton = {
                 TextButton(onClick = { pending = null; onRestore(snapshot.id) }) { Text(stringResource(R.string.history_confirm_restore)) }
@@ -105,7 +107,8 @@ fun HistoryScreen(
     }
 }
 
+private val SNAPSHOT_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+
 private fun formatSnapshotTime(millis: Long, fallback: String): String = runCatching {
-    DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-        .format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()))
+    SNAPSHOT_TIME_FORMATTER.format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()))
 }.getOrDefault(fallback)

@@ -40,23 +40,28 @@ object MinimalXlsxReader {
         IOException("解压数据超过 ${MAX_DECOMPRESSED_BYTES / (1024 * 1024)}MB 限制")
 
     /** 解析后的工作表网格：行/列均为 0 基，与 POI 索引语义对齐；空白单元格不保留。 */
-    class SheetGrid internal constructor(private val rows: TreeMap<Int, TreeMap<Int, String>>) {
+    internal data class Merge(val row: Int, val col: Int, val height: Int, val width: Int)
+
+    class SheetGrid internal constructor(
+        private val rows: TreeMap<Int, TreeMap<Int, String>>,
+        internal val merges: List<Merge> = emptyList()
+    ) {
         /** 最后一个存在内容的行号（0 基）；空表返回 -1。 */
-        val lastRowNum: Int get() = rows.keys.lastOrNull() ?: -1
+        val lastRowNum: Int get() = if (rows.isEmpty()) -1 else rows.lastKey()
 
         /** 返回指定行的 列号→文本 映射；行不存在返回 null。 */
         fun row(rowIndex: Int): Map<Int, String>? = rows[rowIndex]
 
         companion object {
             /** 供 .xls 路径（LegacyXlsReader）把 POI 行列转成统一网格。 */
-            internal fun fromRows(source: Map<Int, Map<Int, String>>): SheetGrid {
+            internal fun fromRows(source: Map<Int, Map<Int, String>>, merges: List<Merge> = emptyList()): SheetGrid {
                 val tree = TreeMap<Int, TreeMap<Int, String>>()
                 source.forEach { (rowIndex, cells) ->
                     val row = TreeMap<Int, String>()
                     cells.forEach { (columnIndex, value) -> row[columnIndex] = value }
                     tree[rowIndex] = row
                 }
-                return SheetGrid(tree)
+                return SheetGrid(tree, merges)
             }
         }
     }
@@ -65,12 +70,19 @@ object MinimalXlsxReader {
     private const val REL_NAMESPACE =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     private val WORKSHEET_ENTRY = Regex("^xl/worksheets/[^/]+\\.xml$")
+    private val EXCEL_DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy/M/d")
+    private val FORMAT_DOUBLE_QUOTED = Regex("\"[^\"]*\"")
+    private val FORMAT_SINGLE_QUOTED = Regex("'[^']*'")
+    private val FORMAT_BRACKETED = Regex("\\[[^\\]]*\\]")
+    private val FORMAT_ESCAPED = Regex("\\\\.")
 
     /** Excel 内置日期数字格式的 id 集合。 */
     private val BUILTIN_DATE_FORMAT_IDS: Set<Int> =
         (14..22).toSet() + (27..36).toSet() + (45..47).toSet() + (50..58).toSet()
 
-    fun read(input: InputStream): SheetGrid {
+    fun read(input: InputStream): SheetGrid = read(input, GridBudget())
+
+    internal fun read(input: InputStream, budget: GridBudget, select: SheetSelection = SheetSelection()): SheetGrid {
         var workbookBytes: ByteArray? = null
         var relsBytes: ByteArray? = null
         var sharedBytes: ByteArray? = null
@@ -81,8 +93,10 @@ object MinimalXlsxReader {
         val decompressed = DecompressedCounter()
 
         ZipInputStream(input.buffered()).use { zip ->
+            var entries = 0
             var entry = zip.nextEntry
             while (entry != null) {
+                if (++entries > 4096) throw InvalidXlsxException("工作簿部件过多")
                 val name = entry.name.trimStart('/')
                 val isDirectory = entry.isDirectory
                 val isWorksheet = !isDirectory && WORKSHEET_ENTRY.matches(name)
@@ -95,7 +109,13 @@ object MinimalXlsxReader {
                     )
 
                 if (wanted) {
-                    val bytes = readEntry(zip, decompressed)
+                    val limit = when {
+                        isWorksheet -> 32
+                        name == "xl/sharedStrings.xml" -> 12
+                        else -> 2
+                    }
+                    val bytes = readEntry(zip, decompressed, limit * 1024 * 1024)
+                    rejectDoctype(bytes)
                     when (name) {
                         "xl/workbook.xml" -> workbookBytes = bytes
                         "xl/_rels/workbook.xml.rels" -> relsBytes = bytes
@@ -109,7 +129,7 @@ object MinimalXlsxReader {
 
                 // 拿到 workbook + rels 后立刻解析目标表路径，丢弃此前误缓冲的其他工作表。
                 if (targetPath == null && workbookBytes != null && relsBytes != null) {
-                    val workbookInfo = resolveWorkbookInfo(workbookBytes!!, relsBytes!!)
+                    val workbookInfo = resolveWorkbookInfo(workbookBytes!!, relsBytes!!, select)
                     targetPath = workbookInfo.sheetPath
                     date1904 = workbookInfo.date1904
                     worksheetBytes.keys.retainAll { it == targetPath }
@@ -122,18 +142,18 @@ object MinimalXlsxReader {
         val workbookInfo = if (targetPath == null) {
             val workbook = workbookBytes ?: throw notValidXlsx
             val rels = relsBytes ?: throw notValidXlsx
-            resolveWorkbookInfo(workbook, rels)
+            resolveWorkbookInfo(workbook, rels, select)
         } else {
             WorkbookInfo(requireNotNull(targetPath), date1904)
         }
         val sheetPath = workbookInfo.sheetPath
         val sheetBytes = worksheetBytes[sheetPath] ?: throw notValidXlsx
 
-        val sharedStrings = sharedBytes?.let { parseSharedStrings(parseXml(it)) } ?: emptyList()
+        val sharedStrings = sharedBytes?.let { parseSharedStrings(it) } ?: emptyList()
         val styles = stylesBytes?.let { Styles.parse(parseXml(it)) } ?: Styles.EMPTY
         // 工作表通常是整个 xlsx 中最大的 XML 部件，使用 SAX 不构建完整 DOM，
         // 将低端设备上的峰值内存控制在“共享字符串/样式 + 当前单元格”范围内。
-        return parseSheetStreaming(sheetBytes, sharedStrings, styles, workbookInfo.date1904)
+        return parseSheetStreaming(sheetBytes, sharedStrings, styles, workbookInfo.date1904, budget)
     }
 
     // ---------- 部件定位 ----------
@@ -141,15 +161,14 @@ object MinimalXlsxReader {
     private data class WorkbookInfo(val sheetPath: String, val date1904: Boolean)
 
     /** 解析 workbook.xml 第一个可见 sheet 的 r:id，并经 rels 换算成 zip 内的部件路径。 */
-    private fun resolveWorkbookInfo(workbookBytes: ByteArray, relsBytes: ByteArray): WorkbookInfo {
+    private fun resolveWorkbookInfo(workbookBytes: ByteArray, relsBytes: ByteArray, select: SheetSelection): WorkbookInfo {
         val workbook = parseXml(workbookBytes)
         val sheets = workbook.getElementsByTagName("sheet")
         if (sheets.length == 0) throw InvalidXlsxException("文件中没有工作表")
-        val sheet = (0 until sheets.length)
-            .asSequence()
-            .map { sheets.item(it) as Element }
-            .firstOrNull { it.getAttribute("state").lowercase() !in setOf("hidden", "veryhidden") }
-            ?: sheets.item(0) as Element
+        val visible = (0 until sheets.length).map { sheets.item(it) as Element }
+            .filter { it.getAttribute("state").lowercase() !in setOf("hidden", "veryhidden") }
+            .ifEmpty { listOf(sheets.item(0) as Element) }
+        val sheet = visible[select.index(visible.map { it.getAttribute("name") })]
         val relId = sheet.getAttribute("r:id").ifEmpty {
             sheet.getAttributeNS(REL_NAMESPACE, "id")
         }.ifEmpty { throw InvalidXlsxException("文件解析失败：不是有效的 xlsx 文件") }
@@ -185,7 +204,8 @@ object MinimalXlsxReader {
         bytes: ByteArray,
         sharedStrings: List<String>,
         styles: Styles,
-        date1904: Boolean
+        date1904: Boolean,
+        budget: GridBudget
     ): SheetGrid {
         val rows = TreeMap<Int, TreeMap<Int, String>>()
         val merges = ArrayList<String>()
@@ -219,7 +239,8 @@ object MinimalXlsxReader {
                     }
                     "c" -> {
                         val ref = attributes.getValue("r").orEmpty()
-                        cellColumn = if (ref.isEmpty()) nextColumnIndex else columnIndex(ref) ?: nextColumnIndex
+                        cellColumn = if (ref.isEmpty()) nextColumnIndex else
+                            parseCellRef(ref)?.second ?: throw SAXException()
                         nextColumnIndex = cellColumn + 1
                         cellType = attributes.getValue("t").orEmpty()
                         cellStyle = attributes.getValue("s")?.toIntOrNull()
@@ -232,6 +253,9 @@ object MinimalXlsxReader {
             }
 
             override fun characters(ch: CharArray, start: Int, length: Int) {
+                if (capture != null && cellRaw.length + inlineText.length + length > budget.maxCell) {
+                    throw InvalidXlsxException("单元格过长")
+                }
                 when (capture) {
                     "v" -> cellRaw.append(ch, start, length)
                     "t" -> inlineText.append(ch, start, length)
@@ -253,6 +277,7 @@ object MinimalXlsxReader {
                         } else raw
                         if (value.isNotEmpty()) {
                             if (rowCells.size >= MAX_CELLS_PER_ROW) throw InvalidXlsxException("文件解析失败：单行单元格过多")
+                            budget.consume(rowIndex, cellColumn, value)
                             rowCells[cellColumn] = value
                         }
                         cellColumn = -1
@@ -267,11 +292,12 @@ object MinimalXlsxReader {
         }
         parser.xmlReader.parse(InputSource(ByteArrayInputStream(bytes)))
         // SAX 不保留文档树，合并区域先缓存引用，再复用同一套有界展开逻辑。
-        applyMergedCells(merges, rows)
-        return SheetGrid(rows)
+        return SheetGrid(rows, applyMergedCells(merges, rows, budget))
     }
 
-    private fun applyMergedCells(refs: List<String>, rows: TreeMap<Int, TreeMap<Int, String>>) {
+    private fun applyMergedCells(refs: List<String>, rows: TreeMap<Int, TreeMap<Int, String>>, budget: GridBudget): List<Merge> {
+        val regions = mutableListOf<Merge>()
+        var remaining = 250_000
         for (ref in refs) {
             val parts = ref.split(":", limit = 2)
             if (parts.size != 2) continue
@@ -283,17 +309,26 @@ object MinimalXlsxReader {
             val columnEnd = maxOf(start.second, end.second)
             if (rowEnd - rowStart > MAX_MERGE_SPAN || columnEnd - columnStart > MAX_MERGE_SPAN) continue
             val value = rows[rowStart]?.get(columnStart)?.takeIf(String::isNotEmpty) ?: continue
+            regions += Merge(rowStart, columnStart, rowEnd - rowStart + 1, columnEnd - columnStart + 1)
+            remaining -= (rowEnd - rowStart + 1) * (columnEnd - columnStart + 1)
+            if (remaining < 0) throw InvalidXlsxException("合并区域过大")
             for (rowIndex in rowStart..rowEnd) {
                 val row = rows.getOrPut(rowIndex) { TreeMap() }
-                for (columnIndex in columnStart..columnEnd) row.putIfAbsent(columnIndex, value)
+                for (columnIndex in columnStart..columnEnd) {
+                    if (columnIndex in row) continue
+                    budget.consume(rowIndex, columnIndex, value)
+                    if (rows.size > MAX_ROWS || row.size >= MAX_CELLS_PER_ROW) throw InvalidXlsxException("合并区域过大")
+                    row[columnIndex] = value
+                }
             }
         }
+        return regions
     }
 
     private fun parseCellRef(ref: String): Pair<Int, Int>? {
         val match = CELL_REF.matchEntire(ref.trim()) ?: return null
         val column = columnIndex(match.groupValues[1]) ?: return null
-        val row = match.groupValues[2].toIntOrNull()?.minus(1) ?: return null
+        val row = match.groupValues[2].toIntOrNull()?.takeIf { it in 1..1_048_576 }?.minus(1) ?: return null
         return row to column
     }
 
@@ -302,6 +337,7 @@ object MinimalXlsxReader {
         var column = 0
         var sawLetter = false
         for (ch in ref) {
+            if (column > 16_384) return null
             when {
                 ch in 'A'..'Z' -> { column = column * 26 + (ch - 'A' + 1); sawLetter = true }
                 ch in 'a'..'z' -> { column = column * 26 + (ch - 'a' + 1); sawLetter = true }
@@ -309,7 +345,7 @@ object MinimalXlsxReader {
                 else -> return null
             }
         }
-        return if (sawLetter) column - 1 else null
+        return if (sawLetter && column <= 16_384) column - 1 else null
     }
 
     // ---------- 数字与日期格式化 ----------
@@ -327,7 +363,10 @@ object MinimalXlsxReader {
 
     /** General 格式：整数不带小数点，科学计数展开为普通数字；非数字原样返回。 */
     private fun formatGeneral(raw: String): String = try {
-        BigDecimal(raw).stripTrailingZeros().toPlainString()
+        if (raw.length > 1024) throw InvalidXlsxException("数字过长")
+        val decimal = BigDecimal(raw)
+        if (decimal.scale() !in -1024..1024) throw InvalidXlsxException("数字超出支持范围")
+        decimal.stripTrailingZeros().toPlainString()
     } catch (_: NumberFormatException) {
         raw
     }
@@ -338,7 +377,7 @@ object MinimalXlsxReader {
      */
     private fun formatDateValue(raw: String, date1904: Boolean): String? {
         val serial = raw.toDoubleOrNull() ?: return null
-        if (serial < 0.0 || serial >= 2958466.0) return null // 超出 9999-12-31
+        if (!serial.isFinite() || serial < 0.0 || serial >= 2958466.0) return null // 超出 9999-12-31
         val whole = floor(serial).toLong()
         val days = whole - if (!date1904 && whole > 59) 1L else 0L
         // 1899-12-31 到 1904-01-01 相差 1461 天；1904 系统的序列 0 即 1904-01-01。
@@ -349,7 +388,7 @@ object MinimalXlsxReader {
             date = date.plusDays((minutes / 1440).toLong())
             minutes %= 1440
         }
-        val dateText = date.format(DateTimeFormatter.ofPattern("yyyy/M/d"))
+        val dateText = date.format(EXCEL_DATE_FORMATTER)
         return if (minutes > 0) {
             "$dateText %02d:%02d".format(minutes / 60, minutes % 60)
         } else {
@@ -398,37 +437,63 @@ object MinimalXlsxReader {
     /** 自定义格式串去掉引号/方括号/转义片段后含 y/m/d/h 即视为日期格式。 */
     private fun looksLikeDateFormat(formatCode: String): Boolean {
         val stripped = formatCode
-            .replace(Regex("\"[^\"]*\""), "")
-            .replace(Regex("'[^']*'"), "")
-            .replace(Regex("\\[[^\\]]*\\]"), "")
-            .replace(Regex("\\\\."), "")
+            .replace(FORMAT_DOUBLE_QUOTED, "")
+            .replace(FORMAT_SINGLE_QUOTED, "")
+            .replace(FORMAT_BRACKETED, "")
+            .replace(FORMAT_ESCAPED, "")
             .lowercase()
         return stripped.any { it in "ymdh" }
     }
 
     // ---------- 共享字符串 ----------
 
-    private fun parseSharedStrings(root: Element): List<String> {
-        val items = mutableListOf<String>()
-        val nodes = root.getElementsByTagName("si")
-        for (i in 0 until nodes.length) {
-            items += richText(nodes.item(i) as Element)
+    private fun parseSharedStrings(bytes: ByteArray): List<String> {
+        val items = ArrayList<String>()
+        val handler = object : DefaultHandler() {
+            private val text = StringBuilder()
+            private var phonetic = false
+            private var capture = false
+
+            override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes) {
+                when (qName.substringAfterLast(':')) {
+                    "si" -> text.setLength(0)
+                    "rPh" -> phonetic = true
+                    "t" -> capture = !phonetic
+                }
+            }
+
+            override fun characters(ch: CharArray, start: Int, length: Int) {
+                if (!capture) return
+                if (text.length + length > 32_767) throw InvalidXlsxException("共享字符串过长")
+                text.append(ch, start, length)
+            }
+
+            override fun endElement(uri: String?, localName: String?, qName: String) {
+                when (qName.substringAfterLast(':')) {
+                    "rPh" -> phonetic = false
+                    "t" -> capture = false
+                    "si" -> {
+                        if (items.size >= 250_000) throw InvalidXlsxException("共享字符串过多")
+                        items.add(text.toString())
+                    }
+                }
+            }
         }
+        SAXParserFactory.newInstance().newSAXParser().parse(ByteArrayInputStream(bytes), handler)
         return items
     }
 
-    /** 拼接 <si>/<is> 内的文本：直接 <t> 与富文本 run <r><t>；跳过拼音 <rPh>。 */
-    private fun richText(container: Element): String {
-        val sb = StringBuilder()
-        val children = container.childNodes
-        for (i in 0 until children.length) {
-            val node = children.item(i) as? Element ?: continue
-            when (node.tagName) {
-                "t" -> sb.append(node.textContent)
-                "r" -> firstChildElement(node, "t")?.let { sb.append(it.textContent) }
-            }
+    // Android XML implementations do not all support the same feature flags.
+    // Scan markup before parsing, including UTF-16/32 zero padding.
+    private fun rejectDoctype(bytes: ByteArray) {
+        val token = "<!DOCTYPE"
+        var position = 0
+        for (byte in bytes) {
+            if (byte.toInt() == 0) continue
+            val c = byte.toInt().toChar()
+            position = if (c == token[position]) position + 1 else if (c == '<') 1 else 0
+            if (position == token.length) throw InvalidXlsxException("不支持含 DTD 的工作簿")
         }
-        return sb.toString()
     }
 
     // ---------- DOM 辅助 ----------
@@ -473,7 +538,7 @@ object MinimalXlsxReader {
         }
     }
 
-    private fun readEntry(zip: ZipInputStream, counter: DecompressedCounter): ByteArray {
+    private fun readEntry(zip: ZipInputStream, counter: DecompressedCounter, limit: Int): ByteArray {
         val output = ByteArrayOutputStream()
         val buffer = ByteArray(64 * 1024)
         while (true) {
@@ -481,6 +546,7 @@ object MinimalXlsxReader {
             if (n < 0) break
             if (n > 0) {
                 counter.add(n)
+                if (output.size() + n > limit) throw InvalidXlsxException("工作簿部件过大，请先拆分文件")
                 output.write(buffer, 0, n)
             }
         }

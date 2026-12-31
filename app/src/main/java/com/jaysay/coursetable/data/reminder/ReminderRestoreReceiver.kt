@@ -3,8 +3,6 @@ package com.jaysay.coursetable.data.reminder
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.jaysay.coursetable.data.preferences.AppPreferences
-import com.jaysay.coursetable.data.preferences.PreferencesManager
 import com.jaysay.coursetable.data.repository.CourseRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,12 +28,9 @@ class ReminderRestoreReceiver : BroadcastReceiver() {
             try {
                 // 同上：系统广播路径不允许未预期异常崩溃进程。
                 runCatching {
-                val appContext = context.applicationContext
-                val preferences = runCatching { PreferencesManager(appContext).load() }
-                    .getOrDefault(AppPreferences())
-                val tables = runCatching { CourseRepository(appContext).loadAllTables() }
-                    .getOrNull() ?: return@launch
-                ReminderScheduler.rescheduleAll(appContext, tables, preferences)
+                    val appContext = context.applicationContext
+                    val (tables, preferences) = CourseRepository(appContext).loadPair()
+                    ReminderScheduler.rescheduleAll(appContext, tables, preferences)
                 }
             } finally {
                 pendingResult.finish()

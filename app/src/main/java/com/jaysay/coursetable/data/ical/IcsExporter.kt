@@ -32,17 +32,13 @@ object IcsExporter {
         val stamp = stampFormat.format(generatedAt)
 
         val semesterStart = TimeUtils.semesterWeekStartOrNull(table.semesterStart)
-        val regularEnd = semesterStart?.plusDays(table.totalWeeks * 7L - 1L)
-        val exceptionDates = table.dateExceptions.mapNotNull { runCatching { LocalDate.parse(it.date) }.getOrNull() }
-        val exceptionEnd = exceptionDates.maxOrNull()
-        val exportEnd = listOfNotNull(regularEnd, exceptionEnd).maxOrNull()
-        val exportStart = listOfNotNull(semesterStart, exceptionDates.minOrNull()).minOrNull()
-        if (exportStart != null && exportEnd != null) {
+        if (semesterStart != null) {
             val resolver = ScheduleDateResolver.prepare(
                 table.courses, table.semesterStart, table.totalWeeks,
                 table.excludedWeeks.toSet(), table.dateExceptions
             )
-            generateSequence(exportStart) { it.plusDays(1) }.takeWhile { !it.isAfter(exportEnd) }.forEach { date ->
+            ScheduleDateResolver.candidateDates(semesterStart, table.totalWeeks, table.dateExceptions).forEach { date ->
+                val ordinary = mutableSetOf<String>()
                 resolver.coursesOn(date).forEach courseLoop@ { resolved ->
                 val course = resolved.course
                 val start = table.periods.getOrNull(course.startPeriod - 1)?.start
@@ -52,7 +48,12 @@ object IcsExporter {
                 if (end <= start) return@courseLoop
                 val datePrefix = date.format(dateFormat) + "T"
                 lines += "BEGIN:VEVENT"
-                lines += "UID:${escape(course.seriesKey)}-${date.format(dateFormat)}@jaysay-coursetable"
+                val suffix = when {
+                    resolved.exceptionId != null -> "-makeup-${escape(resolved.exceptionId)}"
+                    ordinary.add(course.seriesKey) -> ""
+                    else -> "-slot-${course.startPeriod}-${course.endPeriod}"
+                }
+                lines += "UID:${escape(course.seriesKey)}-${date.format(dateFormat)}$suffix@jaysay-coursetable"
                 lines += "DTSTAMP:$stamp"
                 lines += "DTSTART:$datePrefix${start.asIcsTime()}"
                 lines += "DTEND:$datePrefix${end.asIcsTime()}"

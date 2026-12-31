@@ -107,11 +107,29 @@ internal fun edgeDirection(p: Offset, area: Rect, band: Float, week: Int, total:
 }
 
 internal class GridGeometry {
-    // A slide reuses LayoutCoordinates. Observe the position too, even with a stationary finger.
-    private var placement by mutableStateOf<Pair<LayoutCoordinates, Offset>?>(null)
-    val grid get() = placement?.first
-    fun recordGrid(coordinates: LayoutCoordinates) {
-        placement = coordinates to coordinates.positionInRoot()
+    // 仅在真实拖拽期间追踪坐标变化：普通翻页/滚动时不做 positionInRoot() 或写 MutableState，
+    // 消除每帧 3 页网格触发无谓状态变更和布局重算。
+    private var latestGrid: LayoutCoordinates? = null
+    private var lastRootPos = Offset.Zero
+    private var trackingVersion by mutableIntStateOf(0)
+    private var trackPosition = false
+
+    val grid: LayoutCoordinates?
+        get() {
+            if (trackPosition) trackingVersion
+            return latestGrid
+        }
+
+    fun recordGrid(coordinates: LayoutCoordinates, trackChanges: Boolean = false) {
+        latestGrid = coordinates
+        trackPosition = trackChanges
+        if (trackChanges) {
+            val pos = coordinates.positionInRoot()
+            if (pos != lastRootPos) {
+                lastRootPos = pos
+                trackingVersion++
+            }
+        }
     }
 
     val columns = mutableMapOf<Int, DayColumn>()
@@ -163,9 +181,15 @@ internal class WeekDrag {
     private var source = 1
     private var total = 1
     private lateinit var onMove: (Course, Int, Int) -> Unit
+    var canStartDrag: () -> Boolean = { true }
     private var session by mutableIntStateOf(0)
 
-    fun sync(readOnly: Boolean, source: Int, total: Int, onMove: (Course, Int, Int) -> Unit) {
+    fun sync(
+        readOnly: Boolean,
+        source: Int,
+        total: Int,
+        onMove: (Course, Int, Int) -> Unit
+    ) {
         if (this.source != source && !active) week = source
         this.source = source
         this.total = total
@@ -187,7 +211,7 @@ internal class WeekDrag {
     }
 
     private var host by mutableStateOf<LayoutCoordinates?>(null)
-    private val cards = mutableMapOf<LayoutCoordinates, CardInfo>()
+    private val cards = LinkedHashMap<LayoutCoordinates, () -> CardInfo>()
     private val grids = mutableStateMapOf<GridSlot, Pair<Int, GridGeometry>>()
     private var held by mutableStateOf<CardInfo?>(null)
     private var selected by mutableStateOf<CardInfo?>(null)
@@ -229,21 +253,23 @@ internal class WeekDrag {
     fun Modifier.cardInput(entry: ResolvedDateCourse, cardWeek: Int, color: Color, mode: ScheduleViewMode,
                            custom: Boolean, dark: Boolean, width: Dp, compact: Boolean): Modifier {
         val info = CardInfo(cardWeek, entry, color, mode, custom, dark, width, compact)
+        val infoHolder = rememberUpdatedState(info)
         val ref = remember(this@WeekDrag) { arrayOfNulls<LayoutCoordinates>(1) }
-        SideEffect {
-            ref[0]?.takeIf { it.isAttached }?.let { cards[it] = info }
-        }
         DisposableEffect(ref) {
             onDispose {
                 ref[0]?.let(cards::remove)
             }
         }
         val activeInfo = held ?: selected
-        val ghost = activeInfo != null && cardWeek == activeInfo.originWeek && activeInfo == info
-        return graphicsLayer { alpha = if (ghost) .26f else 1f }.onGloballyPositioned {
-            ref[0]?.let(cards::remove)
-            ref[0] = it
-            cards[it] = info
+        val isGhost = activeInfo != null && cardWeek == activeInfo.originWeek && activeInfo == info
+        val ghostModifier = if (isGhost) this.graphicsLayer { alpha = .26f } else this
+        return ghostModifier.onGloballyPositioned {
+            // 滑动期间同一张卡片复用同一 LayoutCoordinates，无需每帧 remove/put HashMap，也无需 SideEffect。
+            if (ref[0] !== it) {
+                ref[0]?.let(cards::remove)
+                ref[0] = it
+                cards[it] = { infoHolder.value }
+            }
         }
     }
 
@@ -291,13 +317,14 @@ internal class WeekDrag {
                 val pending = selected
                 val p = down.position
                 if (pending == null) {
+                    if (!canStartDrag()) return@awaitEachGesture
                     val hit = cards.entries.lastOrNull { (card, _) ->
                         card.isAttached && layout.localBoundingBoxOf(card).contains(p)
                     } ?: return@awaitEachGesture
                     val card = hit.key
                     awaitLongPressInInitial(down) ?: return@awaitEachGesture
-                    if (!card.isAttached || !layout.isAttached) return@awaitEachGesture
-                    val currentInfo = cards[card] ?: return@awaitEachGesture
+                    if (!canStartDrag() || !card.isAttached || !layout.isAttached) return@awaitEachGesture
+                    val currentInfo = cards[card]?.invoke() ?: return@awaitEachGesture
                     hint = moveBlockReason(readOnly, currentInfo.entry.isMakeup)
                     val course = currentInfo.entry.course
                     if (hint == null && course.startPeriod in 1..course.endPeriod && course.endPeriod <= tops.size) {
@@ -412,7 +439,7 @@ internal class WeekDrag {
             LaunchedEffect(message) { delay(3500); hint = null }
             Snackbar(Modifier.padding(8.dp)) { Text(stringResource(message)) }
         }
-        BackHandler(armed) { selected = null; held = null; resized = null; week = source }
+        BackHandler(armed) { resetInteraction() }
         val info = held ?: selected ?: return
         val moving = resized ?: info.entry.course
         val view = LocalView.current

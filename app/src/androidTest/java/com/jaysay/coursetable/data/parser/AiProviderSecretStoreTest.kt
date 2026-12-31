@@ -33,5 +33,17 @@ class AiProviderSecretStoreTest {
         assertNull(store.load("openai"))
     }
 
+    @Test fun customKeyCannotBeLoadedForAnotherEndpoint() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = AiProviderSecretStore(context, namespace = "custom-test")
+        try {
+            store.save("custom", "sample-key", "https://a.example/v1")
+            assertNull(store.load("custom", "https://b.example/v1"))
+            assertEqualsSecret("sample-key", store.load("custom", "https://a.example/v1"))
+        } finally {
+            store.delete("custom")
+        }
+    }
+
     private fun assertEqualsSecret(expected: String, actual: String?) = assertArrayEquals(expected.toByteArray(), actual?.toByteArray())
 }

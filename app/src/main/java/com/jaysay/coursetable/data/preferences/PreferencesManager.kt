@@ -57,14 +57,21 @@ data class AppPreferences(
     }
 }
 
-class PreferencesManager(context: Context) {
-    private val store = AtomicFileStore(File(context.filesDir, "preferences.json"))
+class PreferencesManager internal constructor(private val dir: File) {
+    constructor(context: Context) : this(context.filesDir)
+    private val store = AtomicFileStore(File(dir, "preferences.json"))
 
     suspend fun load(): AppPreferences = withContext(Dispatchers.IO) {
-        store.read(::parse) ?: AppPreferences()
+        com.jaysay.coursetable.data.storage.DataFiles.access(dir) { readLocked() }
     }
 
+    internal fun readLocked(): AppPreferences = store.read(::parse) ?: AppPreferences()
+
     suspend fun save(prefs: AppPreferences) = withContext(Dispatchers.IO) {
+        com.jaysay.coursetable.data.storage.DataFiles.access(dir) { writeLocked(prefs) }
+    }
+
+    internal fun writeLocked(prefs: AppPreferences) {
         val obj = JSONObject()
             .put("schemaVersion", SCHEMA_VERSION)
             .put("themeMode", prefs.themeMode.name)

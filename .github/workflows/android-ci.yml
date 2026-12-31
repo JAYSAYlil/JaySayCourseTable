@@ -32,6 +32,14 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+      - name: Test and prepare offline grid engine
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+          cargo test --manifest-path offline-import/Cargo.toml --locked
+          mkdir -p app/build/engine
+          rustc --edition=2021 --crate-type=staticlib -Cpanic=abort -Copt-level=z -Clto=fat -Ccodegen-units=1 offline-import/src/lib.rs -o app/build/engine/libgrid.a
+          cc -shared -fPIC -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" offline-import/bridge.c app/build/engine/libgrid.a -o app/build/engine/liboffline_grid.so
+          sdkmanager "ndk;28.2.13676358"
       - name: Docs version sync check
         # 发版时文档必须与 build.gradle.kts 同步（README/维护文档/开发状态/CHANGELOG），
         # 缺一不可，防止公开仓库的版本信息与实际安装包脱节。
@@ -45,7 +53,7 @@ jobs:
           head -60 CHANGELOG.md | grep -q "## v$VERSION"             || { echo "CHANGELOG.md 顶部缺少 $VERSION 条目"; exit 1; }
       - name: Run quality checks
         # assembleRelease 守护 POI 反射 keep 规则与 R8 配置不被后续改动破坏
-        run: ./gradlew --stacktrace :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
+        run: ./gradlew --stacktrace -PofflineGrid=true -PgridHostLibrary=build/engine :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
 
   ui-api34:
     name: UI tests (API 34)
@@ -94,6 +102,10 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends libpulse0
           fi
+      - name: Prepare Android grid engine
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+          sdkmanager "ndk;28.2.13676358"
       - name: Run API 34 instrumentation tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -107,7 +119,7 @@ jobs:
           emulator-boot-timeout: 900
           emulator-options: -no-window -no-snapshot -no-audio -gpu swiftshader_indirect
           disable-linux-hw-accel: false
-          script: ./gradlew --stacktrace :app:connectedDebugAndroidTest
+          script: ./gradlew --stacktrace -PofflineGrid=true -Pandroid.testInstrumentationRunnerArguments.offlineGrid=true :app:connectedDebugAndroidTest
 
   ui-legacy:
     name: UI tests (API ${{ matrix.api-level }})

@@ -23,6 +23,15 @@ object TextScheduleParser {
 
     private const val MAX_REPORTED_ERRORS = 20
     private const val DEFAULT_TOTAL_WEEKS = 20
+    // 只允许分隔符连接周次，避免把前一字段教室 A101 的 101 也吞进来。
+    private const val WEEK_RANGE = """\d+(?:\s*[-–—~～至]\s*\d+)?"""
+    private const val WEEK_GROUP = """(?:第)?$WEEK_RANGE(?:\s*[,，、]\s*$WEEK_RANGE)*周(?:[(（][单双]周?[)）])?"""
+    private val WEEK_PATTERN = Regex("""(?<![A-Za-z\d])$WEEK_GROUP(?:\s*[,，、]\s*$WEEK_GROUP)*""")
+    private val WEEK_SPACES = Regex("""\s+""")
+    private val PERIOD_PATTERN = Regex("第?\\d+\\s*-\\s*\\d+节|第?\\d+节")
+    private val PERIOD_RANGE_PATTERN = Regex("(\\d+)\\s*-\\s*(\\d+)")
+    private val SINGLE_NUMBER_PATTERN = Regex("(\\d+)")
+    private val TOKEN_DELIMITER_PATTERN = Regex("[\\s,，、;；]+")
 
     fun parse(text: String, totalWeeks: Int = DEFAULT_TOTAL_WEEKS): ParseResult {
         val safeTotalWeeks = totalWeeks.coerceIn(1, 30)
@@ -47,18 +56,20 @@ object TextScheduleParser {
         var rest = line
 
         // 周次：整体提取 "1-16周" / "1,3,5,7周" / "2-8周(单)"，避免枚举逗号被字段分隔符切散
-        val weekMatch = Regex("\\d[\\d\\s,，、~～\\-至]*周(?:\\([单双]\\)|（[单双]）)?").find(line)
-        val weeks = weekMatch?.value?.let { TimeUtils.parseWeeks(it) } ?: (1..totalWeeks).toList()
+        val weekMatch = WEEK_PATTERN.find(line)
+        val weeks = weekMatch?.value?.let {
+            TimeUtils.parseWeeks(it.replace(WEEK_SPACES, "")).filter { week -> week in 1..totalWeeks }
+        } ?: (1..totalWeeks).toList()
         if (weeks.isEmpty()) error("无法识别上课周次")
         if (weekMatch != null) rest = rest.replace(weekMatch.value, " ")
 
         // 节次：提取 "1-2节" / "第3-4节" / "5节"
-        val periodMatch = Regex("第?\\d+\\s*-\\s*\\d+节|第?\\d+节").find(rest)
+        val periodMatch = PERIOD_PATTERN.find(rest)
             ?: error("缺少节次信息（如 1-2节）")
         val periodToken = periodMatch.value
-        val range = Regex("(\\d+)\\s*-\\s*(\\d+)").find(periodToken)
+        val range = PERIOD_RANGE_PATTERN.find(periodToken)
         val startPeriod = range?.groupValues?.get(1)?.toInt()
-            ?: Regex("(\\d+)").find(periodToken)?.groupValues?.get(1)?.toInt()
+            ?: SINGLE_NUMBER_PATTERN.find(periodToken)?.groupValues?.get(1)?.toInt()
             ?: error("无法识别节次")
         val endPeriod = range?.groupValues?.get(2)?.toInt() ?: startPeriod
         if (startPeriod !in 1..30 || endPeriod !in startPeriod..30) {
@@ -102,7 +113,7 @@ object TextScheduleParser {
     }
 
     private fun tokenize(text: String): List<String> =
-        text.split(Regex("[\\s,，、;；]+")).filter { it.isNotBlank() }
+        text.split(TOKEN_DELIMITER_PATTERN).filter { it.isNotBlank() }
 
     private fun looksLikeTeacher(value: String): Boolean =
         value.endsWith("老师") || value.endsWith("教授") || value.endsWith("讲师")

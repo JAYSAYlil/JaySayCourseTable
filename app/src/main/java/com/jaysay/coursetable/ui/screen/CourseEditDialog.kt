@@ -409,96 +409,55 @@ fun CourseEditDialog(
 
                         // 节次：与星期一样使用点击选择，避免短输入框与正文控件上下不齐。
                         RequiredLabel(stringResource(R.string.edit_label_period))
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                stringResource(R.string.edit_start_period, form.startPeriod),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                (1..maxPeriods.coerceAtLeast(1)).forEach { period ->
-                                    FilterChip(modifier = Modifier.width(48.dp).height(40.dp).testTag("course-start-period-$period"), selected = period == form.startPeriod, onClick = {
-                                        val adjustedEnd = maxOf(form.endPeriod, period)
-                                        form = form.copy(
-                                            startPeriod = period,
-                                            startText = period.toString(),
-                                            endPeriod = adjustedEnd,
-                                            endText = adjustedEnd.toString()
-                                        )
-                                        errorMsg = null
-                                    }, label = {
-                                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                            Text(period.toString(), maxLines = 1, softWrap = false, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                                        }
-                                    })
-                                }
+                        PeriodSelectorRow(
+                            label = stringResource(R.string.edit_start_period, form.startPeriod),
+                            maxPeriods = maxPeriods,
+                            selectedPeriod = form.startPeriod,
+                            tagPrefix = "course-start-period",
+                            onSelect = { period ->
+                                val adjustedEnd = maxOf(form.endPeriod, period)
+                                form = form.copy(
+                                    startPeriod = period,
+                                    startText = period.toString(),
+                                    endPeriod = adjustedEnd,
+                                    endText = adjustedEnd.toString()
+                                )
+                                errorMsg = null
                             }
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                stringResource(R.string.edit_end_period, form.endPeriod),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                (1..maxPeriods.coerceAtLeast(1)).forEach { period ->
-                                    FilterChip(modifier = Modifier.width(48.dp).height(40.dp).testTag("course-end-period-$period"), selected = period == form.endPeriod, onClick = {
-                                        val adjustedStart = minOf(form.startPeriod, period)
-                                        form = form.copy(
-                                            startPeriod = adjustedStart,
-                                            startText = adjustedStart.toString(),
-                                            endPeriod = period,
-                                            endText = period.toString()
-                                        )
-                                        errorMsg = null
-                                    }, label = {
-                                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                            Text(period.toString(), maxLines = 1, softWrap = false, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                                        }
-                                    })
-                                }
+                        )
+                        PeriodSelectorRow(
+                            label = stringResource(R.string.edit_end_period, form.endPeriod),
+                            maxPeriods = maxPeriods,
+                            selectedPeriod = form.endPeriod,
+                            tagPrefix = "course-end-period",
+                            onSelect = { period ->
+                                val adjustedStart = minOf(form.startPeriod, period)
+                                form = form.copy(
+                                    startPeriod = adjustedStart,
+                                    startText = adjustedStart.toString(),
+                                    endPeriod = period,
+                                    endText = period.toString()
+                                )
+                                errorMsg = null
                             }
-                        }
+                        )
                         if (form.endPeriod < form.startPeriod) {
                             Text(stringResource(R.string.edit_error_end_before_start),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error)
                         }
 
-                        // 周次：使用全选/单双周和具体周次的同一组芯片，不再要求记忆输入格式。
-                        fun selectWeeks(weeks: Set<Int>) {
-                            form = form.copy(weekStr = if (weeks.size >= totalWeeks) "1-$totalWeeks" else TimeUtils.formatWeeks(weeks.sorted()))
-                            errorMsg = null
-                        }
-                        // 周次同时承担两件事：这门课排在哪几周（芯片选中态）＋ 当前正在编辑的是哪一周。
-                        // 关闭“应用到全部周”时，这一次课的周次就是“这一次课”自己的排课：
-                        // 不动周次＝只改这一周；把周次改成别的周＝把这一次课整体挪过去。
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
-                            Text(stringResource(R.string.edit_label_weeks), style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (!isNew) {
-                                Text(stringResource(R.string.edit_weeks_editing_week, currentWeek),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary)
+                        // 周次：独立可跳过组件，避免修改课程名/备注时重组 24+ 个周次芯片。
+                        WeekSelectorSection(
+                            isNew = isNew,
+                            currentWeek = currentWeek,
+                            totalWeeks = totalWeeks,
+                            selectedWeeks = selectedWeeks,
+                            onSelectWeeks = { weeks ->
+                                form = form.copy(weekStr = if (weeks.size >= totalWeeks) "1-$totalWeeks" else TimeUtils.formatWeeks(weeks.sorted()))
+                                errorMsg = null
                             }
-                        }
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            val shortcut = Modifier.width(72.dp).height(42.dp)
-                            FilterChip(modifier = shortcut, selected = selectedWeeks.size == totalWeeks, onClick = { selectWeeks((1..totalWeeks).toSet()) }, label = { SelectorChipLabel("全学期") })
-                            FilterChip(modifier = shortcut, selected = selectedWeeks == (1..totalWeeks step 2).toSet(), onClick = { selectWeeks((1..totalWeeks step 2).toSet()) }, label = { SelectorChipLabel("单周") })
-                            FilterChip(modifier = shortcut, selected = selectedWeeks == (2..totalWeeks step 2).toSet(), onClick = { selectWeeks((2..totalWeeks step 2).toSet()) }, label = { SelectorChipLabel("双周") })
-                            // 清空全部周次，省去逐个取消；空选在保存时按未完成校验拦下，不会回退成整学期。
-                            FilterChip(modifier = shortcut.testTag("course-weeks-clear"), selected = selectedWeeks.isEmpty(), onClick = { selectWeeks(emptySet()) }, label = { SelectorChipLabel(stringResource(R.string.edit_weeks_clear)) })
-                        }
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            (1..totalWeeks).forEach { week ->
-                                FilterChip(modifier = Modifier.width(48.dp).height(40.dp).testTag("course-week-$week"), selected = week in selectedWeeks, onClick = {
-                                    val next = selectedWeeks.toMutableSet().apply { if (!remove(week)) add(week) }
-                                    selectWeeks(next)
-                                // 数字周次与节次采用同一视觉规则；避免窄芯片中“周”字被裁切。
-                                }, label = { SelectorChipLabel(week.toString()) })
-                            }
-                        }
+                        )
 
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
                             verticalAlignment = Alignment.CenterVertically) {
@@ -544,49 +503,14 @@ fun CourseEditDialog(
                             shape = AppShapes.input,
                             modifier = Modifier.fillMaxWidth())
 
-                        // 预设课程颜色：统一维护深浅模式对应关系，避免用户自行适配。
-                        Text(stringResource(R.string.edit_label_color), style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            coursePalette(dark).forEachIndexed { idx, clr ->
-                                val colorDesc = stringResource(R.string.edit_color_option_desc, idx + 1)
-                                val chosen = idx == form.colorIndex
-                                val source = remember { MutableInteractionSource() }
-                                val outline by animateColorAsState(
-                                    if (chosen) MaterialTheme.colorScheme.onSurface else Color.Transparent,
-                                    Motion.eased(150), label = "courseColorOutline"
-                                )
-                                val checkScale by animateFloatAsState(
-                                    if (chosen) 1f else 0f, Motion.snappy(), label = "courseColorCheck"
-                                )
-                                Box(modifier = Modifier.size(AppSizes.compactControl)
-                                    .pressScale(source, 0.90f)
-                                    .border(2.dp, outline, CircleShape)
-                                    .clickable(source, indication = null) {
-                                        form = form.copy(
-                                            colorIndex = if (idx == form.colorIndex) -1 else idx
-                                        )
-                                    }
-                                    .semantics {
-                                        selected = idx == form.colorIndex
-                                        role = Role.RadioButton
-                                        contentDescription = colorDesc
-                                    }, contentAlignment = Alignment.Center) {
-                                    Spacer(Modifier.size(36.dp).background(clr, CircleShape))
-                                    Icon(
-                                        Icons.Rounded.Check, contentDescription = null,
-                                        tint = if (clr.luminance() > 0.5f) Color.Black else Color.White,
-                                        modifier = Modifier.graphicsLayer {
-                                            scaleX = checkScale.coerceAtLeast(0f)
-                                            scaleY = scaleX
-                                        }
-                                    )
-                                }
+                        // 预设课程颜色：独立可跳过组件，避免修改文本字段时重组全部色块。
+                        CourseColorSelectorRow(
+                            dark = dark,
+                            selectedIndex = form.colorIndex,
+                            onSelect = { idx ->
+                                form = form.copy(colorIndex = if (idx == form.colorIndex) -1 else idx)
                             }
-                        }
+                        )
 
                         // 备注
                         OutlinedTextField(value = form.notes, onValueChange = { form = form.copy(notes = it) },
@@ -818,5 +742,150 @@ private fun EditorSwitchRow(
     ) {
         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         Switch(checked = checked, onCheckedChange = onCheckedChange, modifier = modifier)
+    }
+}
+
+@Composable
+private fun PeriodSelectorRow(
+    label: String,
+    maxPeriods: Int,
+    selectedPeriod: Int,
+    tagPrefix: String,
+    onSelect: (Int) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            (1..maxPeriods.coerceAtLeast(1)).forEach { period ->
+                FilterChip(
+                    modifier = Modifier.width(48.dp).height(40.dp).testTag("$tagPrefix-$period"),
+                    selected = period == selectedPeriod,
+                    onClick = { onSelect(period) },
+                    label = {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text(
+                                period.toString(),
+                                maxLines = 1,
+                                softWrap = false,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WeekSelectorSection(
+    isNew: Boolean,
+    currentWeek: Int,
+    totalWeeks: Int,
+    selectedWeeks: Set<Int>,
+    onSelectWeeks: (Set<Int>) -> Unit
+) {
+    val allWeeks = remember(totalWeeks) { (1..totalWeeks).toSet() }
+    val oddWeeks = remember(totalWeeks) { (1..totalWeeks step 2).toSet() }
+    val evenWeeks = remember(totalWeeks) { (2..totalWeeks step 2).toSet() }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
+        Text(
+            stringResource(R.string.edit_label_weeks),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (!isNew) {
+            Text(
+                stringResource(R.string.edit_weeks_editing_week, currentWeek),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        val shortcut = Modifier.width(72.dp).height(42.dp)
+        FilterChip(modifier = shortcut, selected = selectedWeeks.size == totalWeeks, onClick = { onSelectWeeks(allWeeks) }, label = { SelectorChipLabel("全学期") })
+        FilterChip(modifier = shortcut, selected = selectedWeeks == oddWeeks, onClick = { onSelectWeeks(oddWeeks) }, label = { SelectorChipLabel("单周") })
+        FilterChip(modifier = shortcut, selected = selectedWeeks == evenWeeks, onClick = { onSelectWeeks(evenWeeks) }, label = { SelectorChipLabel("双周") })
+        FilterChip(modifier = shortcut.testTag("course-weeks-clear"), selected = selectedWeeks.isEmpty(), onClick = { onSelectWeeks(emptySet()) }, label = { SelectorChipLabel(stringResource(R.string.edit_weeks_clear)) })
+    }
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        (1..totalWeeks).forEach { week ->
+            FilterChip(
+                modifier = Modifier.width(48.dp).height(40.dp).testTag("course-week-$week"),
+                selected = week in selectedWeeks,
+                onClick = {
+                    val next = selectedWeeks.toMutableSet().apply { if (!remove(week)) add(week) }
+                    onSelectWeeks(next)
+                },
+                label = { SelectorChipLabel(week.toString()) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun CourseColorSelectorRow(
+    dark: Boolean,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit
+) {
+    Text(
+        stringResource(R.string.edit_label_color),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        coursePalette(dark).forEachIndexed { idx, clr ->
+            val colorDesc = stringResource(R.string.edit_color_option_desc, idx + 1)
+            val chosen = idx == selectedIndex
+            val source = remember { MutableInteractionSource() }
+            val outline by animateColorAsState(
+                if (chosen) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                Motion.eased(150), label = "courseColorOutline"
+            )
+            val checkScaleState = animateFloatAsState(
+                if (chosen) 1f else 0f, Motion.snappy(), label = "courseColorCheck"
+            )
+            Box(
+                modifier = Modifier.size(AppSizes.compactControl)
+                    .pressScale(source, 0.90f)
+                    .border(2.dp, outline, CircleShape)
+                    .clickable(source, indication = null) { onSelect(idx) }
+                    .semantics {
+                        selected = chosen
+                        role = Role.RadioButton
+                        contentDescription = colorDesc
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Spacer(Modifier.size(36.dp).background(clr, CircleShape))
+                Icon(
+                    Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = if (clr.luminance() > 0.5f) Color.Black else Color.White,
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = checkScaleState.value.coerceAtLeast(0f)
+                        scaleY = scaleX
+                    }
+                )
+            }
+        }
     }
 }

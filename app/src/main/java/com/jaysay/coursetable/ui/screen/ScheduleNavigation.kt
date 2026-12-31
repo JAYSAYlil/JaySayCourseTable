@@ -16,12 +16,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jaysay.coursetable.data.model.ScheduleViewMode
 import com.jaysay.coursetable.ui.theme.Motion
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -88,41 +90,89 @@ internal fun rememberSyncedMonthPage(
     return displayedPagerPage(target, lastReportedPage, programmaticTarget, pager.currentPage, count)
 }
 
-@Composable
-internal fun SyncSchedulePager(
-    pager: PagerState, requested: Int, count: Int, active: Boolean, onSwipe: (Int) -> Unit
-) {
-    val target = requested.coerceIn(0, (count - 1).coerceAtLeast(0))
-    val latestTarget by rememberUpdatedState(target)
-    val report by rememberUpdatedState(onSwipe)
-    val view = LocalView.current
-    var programmaticTarget by remember(pager) { mutableStateOf<Int?>(null) }
-    var lastReportedPage by remember(pager) { mutableIntStateOf(pager.settledPage) }
+internal fun weekPage(week: Int, count: Int): Int = week.coerceIn(1, count.coerceAtLeast(1)) - 1
 
-    LaunchedEffect(pager, target, count, active) {
-        if (!active) return@LaunchedEffect
-        if (pager.currentPage != target || pager.settledPage != target || pager.isScrollInProgress) {
-            programmaticTarget = target
-            try {
-                navigationSnapPage(pager.currentPage, target)?.let { pager.scrollToPage(it) }
-                pager.animateScrollToPage(target, animationSpec = Motion.interactiveCriticallyDamped())
-                if (programmaticTarget == target) lastReportedPage = pager.settledPage
-            } finally {
-                if (programmaticTarget == target) programmaticTarget = null
-            }
-        } else {
-            lastReportedPage = target
+/** 模型只回传周次。连点时记住尚未回流的周，允许父层合并多次更新。 */
+internal data class WeekRequests(
+    val sourceWeek: Int,
+    val serial: Int = 0,
+    val targetWeek: Int = sourceWeek,
+    private val awaiting: Set<Int> = emptySet()
+) {
+    fun request(week: Int) = report(week).copy(serial = serial + 1)
+
+    // 手势也会产生回流，但不发滚动命令。
+    fun report(week: Int) = copy(targetWeek = week, awaiting = awaiting + week)
+
+    fun observe(week: Int, completedSerial: Int?): WeekRequests {
+        // 未发出的周次来自外部定位，即使动画还在进行也立即接管。
+        if (week != sourceWeek && week != targetWeek && week !in awaiting) {
+            return WeekRequests(week, serial)
         }
+        // 动画和模型均已对齐，清掉被合并的旧请求，后续可正常定位到这些周。
+        if (week == targetWeek && completedSerial == serial && awaiting.isNotEmpty()) {
+            return WeekRequests(week, serial)
+        }
+        return if (week == sourceWeek) this else copy(sourceWeek = week, awaiting = awaiting - week)
     }
-    LaunchedEffect(pager, active) {
-        if (!active) return@LaunchedEffect
-        snapshotFlow { pager.settledPage to pager.isScrollInProgress }.collect { (page, scrolling) ->
-            if (programmaticTarget == null && !scrolling && page != lastReportedPage && page != latestTarget) {
-                lastReportedPage = page
-                report(page)
-                view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-            }
+}
+
+/** 手势落定后，父层可能下一帧才传回新周次。旧值和本次回流都不应启动滚动。 */
+internal data class WeekPagerSync(
+    val lastObservedTarget: Int? = null,
+    val lastReportedPage: Int? = null,
+    val completedSerial: Int? = null
+) {
+    fun needsNavigation(target: Int, requestSerial: Int): Boolean =
+        requestSerial != completedSerial || (target != lastObservedTarget && target != lastReportedPage)
+
+    inline fun displayedPage(target: Int, requestSerial: Int, count: Int, currentPage: () -> Int): Int =
+        (if (needsNavigation(target, requestSerial)) target else currentPage()).coerceIn(0, count.coerceAtLeast(1) - 1)
+}
+
+@Composable
+internal fun SyncWeekPager(
+    pager: PagerState, target: Int, requestSerial: Int, state: MutableState<WeekPagerSync>, onSettled: (Int) -> Unit
+) {
+    val view = LocalView.current
+    val report by rememberUpdatedState(onSettled)
+    var sync by state
+
+    // 命令与手势监听串行，旧命令取消时不能再写完成序号或上报中间停靠页。
+    LaunchedEffect(pager, target, requestSerial) {
+        if (sync.needsNavigation(target, requestSerial)) {
+            val entering = sync.lastObservedTarget == null
+            sync = WeekPagerSync(lastObservedTarget = target, lastReportedPage = target)
+            // 手势可以中断子协程的动画，父协程仍继续监听后续落定。
+            launch {
+                if (!entering || pager.isScrollInProgress) pager.stopScroll(MutatePriority.PreventUserInput)
+                if (entering) {
+                    if (pager.currentPage != target || pager.currentPageOffsetFraction != 0f) {
+                        pager.scrollToPage(target)
+                    }
+                } else {
+                    navigationSnapPage(pager.currentPage, target)?.let { pager.scrollToPage(it) }
+                    pager.animateScrollToPage(target, animationSpec = Motion.interactiveCriticallyDamped())
+                }
+            }.join()
+            ensureActive()
+            sync = sync.copy(completedSerial = requestSerial)
+        } else {
+            sync = sync.copy(lastObservedTarget = target)
         }
+
+        var previous = pager.currentPage
+        snapshotFlow { pager.currentPage to (if (pager.isScrollInProgress) null else pager.settledPage) }
+            .collect { (current, settled) ->
+                if (current != previous) {
+                    previous = current
+                    view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                }
+                if (settled != null && settled != sync.lastReportedPage) {
+                    sync = sync.copy(lastReportedPage = settled)
+                    report(settled)
+                }
+            }
     }
 }
 
@@ -138,10 +188,12 @@ internal fun PeriodTitle(
         contentKey = { it.mode to it.index }, contentAlignment = Alignment.Center,
         transitionSpec = {
             val dir = if (targetState.index > initialState.index) 1 else -1
-            (slideInHorizontally(spring(dampingRatio = 0.92f, stiffness = 680f)) { dir * (it / 5) } +
-                fadeIn(Motion.eased(130)) + scaleIn(spring(0.92f, 680f), 0.94f)) togetherWith
-                (slideOutHorizontally(Motion.eased(90)) { -dir * (it / 5) } +
-                    fadeOut(Motion.exitEased(90)) + scaleOut(Motion.exitEased(90), 0.94f))
+            val enter = slideInHorizontally(spring(dampingRatio = 0.92f, stiffness = 680f)) { dir * (it / 5) } +
+                fadeIn(Motion.eased(130)) + scaleIn(spring(0.92f, 680f), 0.94f)
+            val exit = slideOutHorizontally(Motion.eased(90)) { -dir * (it / 5) } +
+                fadeOut(Motion.exitEased(90)) + scaleOut(Motion.exitEased(90), 0.94f)
+            // 胶囊已固定尺寸并裁剪，切换标题时只过渡内容。
+            (enter togetherWith exit) using null
         }, label = "periodTitle"
     ) { period ->
         Column(horizontalAlignment = Alignment.CenterHorizontally,
@@ -149,7 +201,12 @@ internal fun PeriodTitle(
             Text(period.title, fontWeight = FontWeight.Bold, fontSize = 15.sp, letterSpacing = (-0.2).sp,
                 lineHeight = 18.sp, color = titleColor, maxLines = if (stacked) 2 else 1,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center, overflow = TextOverflow.Ellipsis)
-            Text(period.summary, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 13.sp,
+            Text(period.summary,
+                modifier = if (period.mode == ScheduleViewMode.MONTH) {
+                    Modifier.fillMaxWidth().testTag("month-course-count")
+                } else Modifier,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 13.sp,
                 color = summaryColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -164,7 +221,7 @@ internal fun Modifier.capsuleMotion(index: Int, highlighted: Boolean, pressDirec
     var pageDirection by remember { mutableFloatStateOf(0f) }
     val page = remember { Animatable(0f) }
     val confirmation = remember { Animatable(0f) }
-    val press by animateFloatAsState(pressDirection, spring(0.7f, 900f), label = "capsulePress")
+    val pressState = animateFloatAsState(pressDirection, spring(0.7f, 900f), label = "capsulePress")
 
     LaunchedEffect(index) {
         val direction = capsuleDirection(previous, index)
@@ -185,6 +242,7 @@ internal fun Modifier.capsuleMotion(index: Int, highlighted: Boolean, pressDirec
     }
     return graphicsLayer {
         val pulse = page.value
+        val press = pressState.value
         val scale = (1f - 0.015f * abs(press)) * (1f + 0.028f * confirmation.value)
         translationX = 5.dp.toPx() * page.value * pageDirection + 2.dp.toPx() * press
         scaleX = scale * (1f + 0.018f * pulse)

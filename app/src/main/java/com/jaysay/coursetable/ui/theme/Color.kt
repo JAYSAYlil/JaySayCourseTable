@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import com.jaysay.coursetable.data.model.Course
+import java.util.concurrent.ConcurrentHashMap
 
 // === 主色调（青绿品牌色，浅色端提亮、深色端压暗以贴近系统观感） ===
 val Primary = Color(0xFF0F8F82)
@@ -175,6 +176,16 @@ private fun mixForContrast(cardColor: Color, anchor: Color, backplate: Color, ta
     return high
 }
 
+private data class CardTextColorKey(
+    val cardColorValue: ULong,
+    val dark: Boolean,
+    val hasCustomBackground: Boolean,
+    val enhancedContrast: Boolean
+)
+
+private val cardTextColorCache = ConcurrentHashMap<CardTextColorKey, Pair<Color, Color>>()
+private const val CARD_TEXT_CACHE_LIMIT = 256
+
 /**
  * 由卡片底色派生同卡内的标题/次级文字颜色。
  * [hasCustomBackground] 决定是否把自定义背景（含遮罩关闭）的极端底色计入不利位置；
@@ -186,11 +197,16 @@ fun courseCardTextColors(
     hasCustomBackground: Boolean = false,
     enhancedContrast: Boolean = false
 ): Pair<Color, Color> {
+    val key = CardTextColorKey(cardColor.value, dark, hasCustomBackground, enhancedContrast)
+    cardTextColorCache[key]?.let { return it }
     val anchor = if (cardColor.luminance() < 0.35f) Color.White else LightCardTextAnchor
     val backplate = courseCardWorstTextBackplate(cardColor, dark, hasCustomBackground)
     val titleMix = mixForContrast(cardColor, anchor, backplate, if (enhancedContrast) COURSE_TITLE_CONTRAST_ENHANCED else COURSE_TITLE_CONTRAST)
     val subMix = mixForContrast(cardColor, anchor, backplate, if (enhancedContrast) COURSE_SUB_CONTRAST_ENHANCED else COURSE_SUB_CONTRAST)
-    return lerp(cardColor, anchor, titleMix) to lerp(cardColor, anchor, subMix)
+    val result = lerp(cardColor, anchor, titleMix) to lerp(cardColor, anchor, subMix)
+    if (cardTextColorCache.size >= CARD_TEXT_CACHE_LIMIT) cardTextColorCache.clear()
+    cardTextColorCache[key] = result
+    return result
 }
 
 /** 课程卡片描边色：由标题色同相派生，深浅两端都维持极低噪音。 */

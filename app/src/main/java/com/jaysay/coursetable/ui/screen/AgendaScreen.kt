@@ -5,16 +5,15 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,9 +21,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
@@ -52,7 +55,7 @@ import com.jaysay.coursetable.ui.theme.Motion
 import com.jaysay.coursetable.ui.theme.buildResolvedCourseColorMap
 import com.jaysay.coursetable.ui.theme.pressScale
 import com.jaysay.coursetable.util.TimeUtils
-import com.jaysay.coursetable.util.rememberToday
+import com.jaysay.coursetable.util.rememberSharedToday
 import java.time.LocalDate
 
 /**
@@ -73,14 +76,14 @@ fun AgendaScreen(
     dateExceptions: List<ScheduleDateException> = emptyList(),
     searchQuery: String? = null,
     onSearchQueryChange: ((String) -> Unit)? = null,
-    today: LocalDate = rememberToday().value
+    today: LocalDate = rememberSharedToday().value
 ) {
     var localSearchQuery by rememberSaveable { mutableStateOf("") }
     val query = searchQuery ?: localSearchQuery
     val onQueryChange: (String) -> Unit = { value ->
         if (onSearchQueryChange != null) onSearchQueryChange(value) else localSearchQuery = value
     }
-    val groups = remember(courses, periodTimes, semesterStart, totalWeeks, excludedWeeks, dateExceptions, query, today) {
+    val baseGroups = remember(courses, periodTimes, semesterStart, totalWeeks, excludedWeeks, dateExceptions, today) {
         AgendaListCalculator.calculate(
             courses = courses,
             periods = periodTimes,
@@ -89,8 +92,11 @@ fun AgendaScreen(
             fromDate = today,
             excludedWeeks = excludedWeeks.toSet(),
             exceptions = dateExceptions,
-            searchQuery = query
+            searchQuery = ""
         )
+    }
+    val groups = remember(baseGroups, query) {
+        AgendaListCalculator.filterGroups(baseGroups, query)
     }
 
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.4f
@@ -215,20 +221,26 @@ private fun AgendaCourseCard(instance: AgendaCourseInstance, color: Color, onCli
     val teacherDescription = stringResource(R.string.agenda_a11y_teacher, course.teacher)
     val classroomDescription = stringResource(R.string.agenda_a11y_classroom, course.classroom)
     val doubleTapHint = stringResource(R.string.agenda_a11y_double_tap_detail)
-    val details = buildList {
-        add(course.courseName)
-        add(formatDate(instance.date))
-        add(TimeUtils.getDayName(instance.date.dayOfWeek.value))
-        add(instance.timeLabel)
-        add(instance.periodLabel)
-        if (course.teacher.isNotBlank()) add(teacherDescription)
-        if (course.classroom.isNotBlank()) add(classroomDescription)
-        add(doubleTapHint)
-    }.joinToString("，")
-    val bounds = remember(instance) { mutableStateOf(Rect.Zero) }
-    fun register(rect: Rect) {
-        HeroRegistry.cardBounds[course.seriesKey] = rect
-        HeroRegistry.cardColors[course.seriesKey] = color
+    val details = remember(
+        course.courseName, instance.date, instance.timeLabel, instance.periodLabel,
+        course.teacher, course.classroom, teacherDescription, classroomDescription, doubleTapHint
+    ) {
+        buildList {
+            add(course.courseName)
+            add(formatDate(instance.date))
+            add(TimeUtils.getDayName(instance.date.dayOfWeek.value))
+            add(instance.timeLabel)
+            add(instance.periodLabel)
+            if (course.teacher.isNotBlank()) add(teacherDescription)
+            if (course.classroom.isNotBlank()) add(classroomDescription)
+            add(doubleTapHint)
+        }.joinToString("，")
+    }
+    val coordsRef = remember(instance, color) { arrayOfNulls<LayoutCoordinates>(1) }
+    DisposableEffect(coordsRef) {
+        onDispose {
+            coordsRef[0]?.let { HeroRegistry.unregisterCard(course.seriesKey, it) }
+        }
     }
     val interactionSource = remember { MutableInteractionSource() }
     CourseListPanel(
@@ -237,9 +249,12 @@ private fun AgendaCourseCard(instance: AgendaCourseInstance, color: Color, onCli
             .fillMaxWidth()
             .testTag("agenda-course-${course.courseId}-${instance.date}")
             .semantics(mergeDescendants = true) { contentDescription = details }
-            .onGloballyPositioned {
-                bounds.value = it.boundsInRoot()
-                if (!bounds.value.isEmpty) register(bounds.value)
+            .onGloballyPositioned { coords ->
+                if (coordsRef[0] !== coords) {
+                    coordsRef[0]?.let { HeroRegistry.unregisterCard(course.seriesKey, it) }
+                    coordsRef[0] = coords
+                    HeroRegistry.registerCard(course.seriesKey, coords, color)
+                }
             }
             .pressScale(interactionSource, 0.97f)
             .clickable(
@@ -247,9 +262,11 @@ private fun AgendaCourseCard(instance: AgendaCourseInstance, color: Color, onCli
                 indication = null,
                 role = Role.Button,
                 onClick = {
-                    // 同系列多周可同时可见，飞行起点以实际点击的卡片为准。
-                    if (!bounds.value.isEmpty) {
-                        register(bounds.value)
+                    // 同系列多周可同时可见，飞行起点以点击瞬间实际位置为准，滚动期零 boundsInRoot 调用。
+                    val liveRect = coordsRef[0]?.takeIf { it.isAttached }?.boundsInRoot()
+                    if (liveRect != null && !liveRect.isEmpty) {
+                        HeroRegistry.beginForward(course.seriesKey, liveRect, color, coordsRef[0])
+                    } else {
                         HeroRegistry.beginForward(course.seriesKey)
                     }
                     onClick()
@@ -288,13 +305,27 @@ private fun AgendaCourseCard(instance: AgendaCourseInstance, color: Color, onCli
 @Composable
 internal fun CourseListPanel(color: Color, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
     AppPanel(modifier) {
-        Row(
-            Modifier.fillMaxWidth().padding(14.dp).height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(AppSpacing.md)
-        ) {
-            Spacer(Modifier.width(4.dp).fillMaxHeight().background(color, CircleShape))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
-        }
+        // 使用 drawBehind 绘制左侧竖条，消除 IntrinsicSize.Min 双重测量与 Spacer 节点。
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    val inset = 14.dp.toPx()
+                    val barW = 4.dp.toPx()
+                    val barH = (size.height - inset * 2f).coerceAtLeast(0f)
+                    if (barH > 0f) {
+                        drawRoundRect(
+                            color = color,
+                            topLeft = Offset(inset, inset),
+                            size = Size(barW, barH),
+                            cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                        )
+                    }
+                }
+                .padding(start = 14.dp + 4.dp + AppSpacing.md, top = 14.dp, end = 14.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            content = content
+        )
     }
 }
 

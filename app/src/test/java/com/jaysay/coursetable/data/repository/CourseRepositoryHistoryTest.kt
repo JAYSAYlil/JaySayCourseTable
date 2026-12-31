@@ -5,6 +5,7 @@ import com.jaysay.coursetable.data.model.Course
 import com.jaysay.coursetable.data.model.ScheduleViewMode
 import com.jaysay.coursetable.data.storage.DataCorruptionException
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -109,6 +110,7 @@ class CourseRepositoryHistoryTest {
         filesDir.resolve("tables.json").writeText("broken-primary", Charsets.UTF_8)
         filesDir.resolve("tables.json.bak").writeText("broken-backup", Charsets.UTF_8)
 
+        assertEquals(true, repository.previewSnapshot(snapshot.id).currentUnavailable)
         repository.restoreSnapshot(snapshot.id)
 
         assertEquals(original, repository.loadAllTables())
@@ -137,4 +139,88 @@ class CourseRepositoryHistoryTest {
         assessmentMethod = "",
         seriesId = seriesId
     )
+
+    @Test fun failedSecondFileAndInterruptedCommitRecoverOldPair() = runBlocking {
+        val dir = Files.createTempDirectory("pair").toFile()
+        val repo = CourseRepository(dir)
+        val old = listOf(table(course("math", "Math", "101")))
+        repo.saveAllTables(old)
+        val bytes = dir.resolve("tables.json").readBytes()
+        dir.resolve("preferences.json.tmp").mkdir()
+        assertThrows(java.io.IOException::class.java) {
+            runBlocking { repo.saveTogether(listOf(table()), com.jaysay.coursetable.data.preferences.AppPreferences()) }
+        }
+        assertEquals(old, repo.loadAllTables())
+        dir.resolve("tables.json.rollback").writeBytes(bytes)
+        dir.resolve(".paired-write").writeText("1000")
+        dir.resolve("tables.json").writeText("incomplete")
+        dir.resolve("preferences.json").writeText("incomplete")
+        assertEquals(old, CourseRepository(dir).loadAllTables())
+        assertEquals(false, dir.resolve("preferences.json").exists())
+    }
+
+    @Test fun cacheInvalidatesWhenDiskFileIsModifiedOrCorruptedExternally() = runBlocking {
+        val dir = Files.createTempDirectory("repo-cache-invalidate").toFile()
+        val repo = CourseRepository(dir)
+        val base = table(course("math", "高等数学", "A101"))
+        repo.saveAllTables(listOf(base.copy(viewMode = ScheduleViewMode.WEEK)))
+        // 连续切换视图模式命中内存缓存，仍不产生冗余历史快照
+        repo.saveAllTables(listOf(base.copy(viewMode = ScheduleViewMode.DAY)))
+        repo.saveAllTables(listOf(base.copy(viewMode = ScheduleViewMode.MONTH)))
+        assertEquals(ScheduleViewMode.MONTH, repo.loadAllTables().single().viewMode)
+        assertEquals(0, repo.listSnapshots().size)
+
+        // 外部直接破坏主文件和备份后，缓存必须失效并触发只读保护，而不是继续命中旧缓存
+        dir.resolve("tables.json").writeText("corrupted-primary", Charsets.UTF_8)
+        dir.resolve("tables.json.bak").writeText("corrupted-backup", Charsets.UTF_8)
+        assertThrows(DataCorruptionException::class.java) {
+            runBlocking { repo.saveAllTables(listOf(base.copy(viewMode = ScheduleViewMode.WEEK))) }
+        }
+        assertEquals("corrupted-primary", dir.resolve("tables.json").readText(Charsets.UTF_8))
+    }
+
+    @Test fun concurrentReadersNeverSeeAnActiveIndexFromAnotherCommit() = runBlocking {
+        val dir = Files.createTempDirectory("pair-reader").toFile()
+        val repo = CourseRepository(dir)
+        val a = table(course("a","A","101"))
+        val b = table(course("b","B","102"))
+        suspend fun save(index: Int) = repo.saveTogether(if (index == 0) listOf(a,b) else listOf(b,a),
+            com.jaysay.coursetable.data.preferences.AppPreferences(activeTableIndex = index))
+        save(0)
+        val reader = CourseRepository(dir)
+        val writes = async(kotlinx.coroutines.Dispatchers.IO) { repeat(8) { save(it % 2) } }
+        repeat(24) {
+            val (tables, prefs) = reader.loadPair()
+            assertEquals(a, tables[prefs.activeTableIndex])
+        }
+        writes.await()
+        assertEquals(listOf(b, a), reader.loadAllTables())
+    }
+
+    @Test fun pairedCommitReturnsExactlyTheNormalizedTablesStoredOnDisk() = runBlocking {
+        val dir = Files.createTempDirectory("repo-pair-normalized").toFile()
+        val input = table(course("a", "A", "101")).copy(semesterStart = "2026-09-02")
+        val repo = CourseRepository(dir)
+        val committed = repo.saveTogether(listOf(input), com.jaysay.coursetable.data.preferences.AppPreferences())
+        assertEquals("2026-08-31", committed.single().semesterStart)
+        assertEquals(committed, repo.loadAllTables())
+        assertEquals(committed, CourseRepository(dir).loadAllTables())
+    }
+
+    @Test fun recoveredRawAndRestoredContentReplaceThePreviousCache() = runBlocking {
+        val dir = Files.createTempDirectory("repo-cache-recovery").toFile()
+        val repo = CourseRepository(dir)
+        val first = listOf(table(course("a", "A", "101")))
+        val second = listOf(table(course("b", "B", "102")))
+        repo.saveAllTables(first)
+        repo.saveAllTables(second)
+        dir.resolve("tables.json").writeText("broken")
+        assertEquals(first, repo.loadAllTables())
+        repo.restoreValidatedTables(second)
+        assertEquals(second, repo.loadAllTables())
+        val id = repo.listSnapshots().first { repo.snapshotTables(it.id) == first }.id
+        repo.restoreSnapshot(id)
+        assertEquals(first, repo.loadAllTables())
+        assertEquals(first, CourseRepository(dir).loadAllTables())
+    }
 }

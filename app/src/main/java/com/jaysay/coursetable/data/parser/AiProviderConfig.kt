@@ -64,9 +64,19 @@ class AiProviderConfigStore(context: Context) {
     fun save(config: AiProviderConfig): Boolean = prefs.edit().putString("config", config.encode()).commit()
 }
 
+// A custom key from older builds has no authenticated endpoint. Keep the file,
+// but require re-entry instead of guessing which URL it belonged to.
+internal fun secretBinding(id: String, endpoint: String): ByteArray {
+    if (id != AiProviderPresets.CUSTOM_ID) return id.toByteArray()
+    require(endpoint.isNotBlank())
+    return "$id\u0000$endpoint".toByteArray()
+}
+
+private val NAMESPACE_PATTERN = Regex("[a-zA-Z0-9-]{1,32}")
+
 /** Per-provider AES-GCM secrets in noBackupFilesDir; plaintext is never persisted. */
 class AiProviderSecretStore(context: Context, private val namespace: String = "prod") {
-    init { require(namespace.matches(Regex("[a-zA-Z0-9-]{1,32}"))) }
+    init { require(namespace.matches(NAMESPACE_PATTERN)) }
     private val dir = File(context.noBackupFilesDir, "ai-provider-secrets-$namespace").apply { mkdirs() }
     private val keyStore: KeyStore get() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     private fun alias(id: String) = "com.jaysay.coursetable.ai.key.$namespace.$id"
@@ -76,7 +86,7 @@ class AiProviderSecretStore(context: Context, private val namespace: String = "p
 
     @Synchronized fun has(id: String): Boolean { requireValidId(id); return file(id).isFile || File(dir, "$id.bin.bak").isFile }
 
-    @Synchronized fun save(id: String, secret: String) {
+    @Synchronized fun save(id: String, secret: String, endpoint: String = "") {
         requireValidId(id)
         require(secret.isNotBlank() && secret.length <= 512 && secret.none { it.isISOControl() })
         val name = alias(id)
@@ -90,7 +100,7 @@ class AiProviderSecretStore(context: Context, private val namespace: String = "p
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key)
-        cipher.updateAAD(id.toByteArray(Charsets.UTF_8))
+        cipher.updateAAD(secretBinding(id, endpoint))
         val encrypted = cipher.doFinal(secret.toByteArray(Charsets.UTF_8))
         val atomic = AtomicFile(file(id))
         var output: java.io.FileOutputStream? = null
@@ -104,7 +114,7 @@ class AiProviderSecretStore(context: Context, private val namespace: String = "p
         }
     }
 
-    @Synchronized fun load(id: String): String? {
+    @Synchronized fun load(id: String, endpoint: String = ""): String? {
         requireValidId(id)
         val item = file(id)
         if (!item.isFile && !File(dir, "$id.bin.bak").isFile) return null
@@ -114,10 +124,9 @@ class AiProviderSecretStore(context: Context, private val namespace: String = "p
             require(data.size > 12)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, keyStore.getKey(alias(id), null), GCMParameterSpec(128, data.copyOfRange(0, 12)))
-            cipher.updateAAD(id.toByteArray(Charsets.UTF_8))
+            cipher.updateAAD(secretBinding(id, endpoint))
             cipher.doFinal(data.copyOfRange(12, data.size)).toString(Charsets.UTF_8)
         } catch (_: Exception) {
-            delete(id)
             null
         }
     }

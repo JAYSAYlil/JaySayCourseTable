@@ -13,6 +13,7 @@ import androidx.compose.material.icons.rounded.EditCalendar
 import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +45,28 @@ internal fun resolveWeekGroups(
     }
 }.toMap()
 
+internal fun resolveWeekEntries(
+    days: List<Int>,
+    preparedSchedule: ScheduleDateResolver.Prepared,
+    week: Int,
+    semesterStart: String,
+    search: String = ""
+): List<ResolvedDateCourse> {
+    val start = preparedSchedule.startDate ?: TimeUtils.semesterWeekStartOrNull(semesterStart) ?: return emptyList()
+    val baseOffset = (week - 1L) * 7L
+    val result = ArrayList<ResolvedDateCourse>()
+    for (day in days) {
+        val date = start.plusDays(baseOffset + day - 1L)
+        val entries = preparedSchedule.coursesOn(date)
+        for (entry in entries) {
+            if (entry.isMakeup && search.isNotBlank() && !CourseSearch.matches(entry.course, search)) continue
+            result.add(if (entry.isMakeup && entry.course.dayOfWeek != day) entry.copy(course = entry.course.copy(dayOfWeek = day)) else entry)
+        }
+    }
+    return result
+}
+
+@Immutable
 internal class WeekPreview(
     val week: Int,
     val days: List<Int>,

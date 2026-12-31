@@ -132,4 +132,12 @@ class CourseImportAnalyzerTest {
         isOnline = false,
         assessmentMethod = "Exam"
     )
+
+    @Test fun denseMultiperiodConflictsCountEachPairOnceWithOnlyEightDetails() {
+        val rows = List(100) { course(id = "c$it", weeks = listOf(1, 30), start = 1, end = 4) }
+        val preview = CourseImportAnalyzer.analyze(emptyList(), rows)
+        assertTrue(preview.items.all { it.conflictCount == 99 && it.conflicts.size == 8 })
+        assertEquals(4950, CourseImportAnalyzer.countConflicts(rows))
+        assertEquals(4950, CourseImportAnalyzer.findConflictsAmong(rows).size)
+    }
 }

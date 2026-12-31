@@ -392,7 +392,8 @@ private fun DateArrangementRow(
 ) {
     val date = remember(item.date) { runCatching { LocalDate.parse(item.date) }.getOrNull() }
     val datePatternDay = stringResource(R.string.calendar_date_pattern_day)
-    val dateText = date?.format(DateTimeFormatter.ofPattern(datePatternDay, Locale.CHINA)) ?: item.date
+    val dayFormatter = remember(datePatternDay) { DateTimeFormatter.ofPattern(datePatternDay, Locale.CHINA) }
+    val dateText = remember(date, dayFormatter, item.date) { date?.format(dayFormatter) ?: item.date }
     val week = date?.let { parsed -> TimeUtils.semesterWeekOf(semesterStart, parsed) }
     val courseName = when (item.type) {
         ScheduleExceptionType.DAY_OFF -> null
@@ -501,11 +502,12 @@ private fun DateArrangementDialog(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                val fullDateFormatter = remember(fullDatePattern) { DateTimeFormatter.ofPattern(fullDatePattern, Locale.CHINA) }
                 OutlinedButton(
                     onClick = { showDatePicker = true }, modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp)
                 ) {
-                    Text(date.format(DateTimeFormatter.ofPattern(fullDatePattern, Locale.CHINA)), Modifier.weight(1f))
+                    Text(date.format(fullDateFormatter), Modifier.weight(1f))
                     Spacer(Modifier.width(8.dp))
                     Icon(Icons.Rounded.CalendarMonth, null)
                 }

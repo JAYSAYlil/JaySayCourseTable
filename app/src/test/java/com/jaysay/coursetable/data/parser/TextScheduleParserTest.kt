@@ -88,4 +88,11 @@ class TextScheduleParserTest {
         assertEquals(0, result.courses.size)
         assertEquals(1, result.errors.size)
     }
+
+    @Test fun roomNumberDoesNotBecomeAWeekAndSeparateWeekGroupsSurvive() {
+        val course = TextScheduleParser.parse("周一 1-2节 高数 A101 1 - 6周(单),8周").courses.single()
+        assertEquals("A101", course.classroom)
+        assertEquals(listOf(1, 3, 5, 8), course.weeks)
+        assertTrue(TextScheduleParser.parse("周一 1-2节 高数 31周").courses.isEmpty())
+    }
 }

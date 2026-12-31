@@ -78,17 +78,26 @@ fun AppHairlineDivider(modifier: Modifier = Modifier, startIndent: Dp = 0.dp) {
 fun AppPanel(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
+    animateSelection: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val background by animateColorAsState(
-        if (selected) scheme.primaryContainer.copy(alpha = 0.68f) else scheme.surface,
-        animationSpec = Motion.eased(Motion.DURATION_SHORT), label = "panelBg"
-    )
-    val borderColor by animateColorAsState(
-        if (selected) scheme.primary.copy(alpha = 0.48f) else scheme.outlineVariant.copy(alpha = 0.55f),
-        animationSpec = Motion.eased(Motion.DURATION_SHORT), label = "panelBorder"
-    )
+    val targetBg = if (selected) scheme.primaryContainer.copy(alpha = 0.68f) else scheme.surface
+    val targetBorder = if (selected) scheme.primary.copy(alpha = 0.48f) else scheme.outlineVariant.copy(alpha = 0.55f)
+    val background = if (animateSelection) {
+        animateColorAsState(
+            targetBg,
+            animationSpec = Motion.eased(Motion.DURATION_SHORT),
+            label = "panelBg"
+        ).value
+    } else targetBg
+    val borderColor = if (animateSelection) {
+        animateColorAsState(
+            targetBorder,
+            animationSpec = Motion.eased(Motion.DURATION_SHORT),
+            label = "panelBorder"
+        ).value
+    } else targetBorder
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = AppPanelShape,

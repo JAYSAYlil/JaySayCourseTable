@@ -12,6 +12,7 @@ import java.net.URL
 object UpdateChecker {
     private const val LATEST_URL =
         "https://api.github.com/repos/JAYSAYlil/JaySayCourseTable/releases/latest"
+    private val RELEASE_PATH_PATTERN = Regex("/JAYSAYlil/JaySayCourseTable/releases/tag/[A-Za-z0-9._+-]+")
 
     data class Result(
         val latestVersion: String?,
@@ -19,9 +20,20 @@ object UpdateChecker {
         val error: String?
     )
 
+    internal fun trustedRelease(value: String): String? = runCatching {
+        val uri = java.net.URI(value)
+        value.takeIf {
+            uri.scheme == "https" && uri.host == "github.com" && uri.rawUserInfo == null &&
+                uri.port == -1 && uri.rawQuery == null && uri.rawFragment == null &&
+                uri.rawPath.matches(RELEASE_PATH_PATTERN) &&
+                uri.normalize() == uri
+        }
+    }.getOrNull()
+
     fun check(): Result {
         return try {
             val connection = URL(LATEST_URL).openConnection() as HttpURLConnection
+            connection.instanceFollowRedirects = false
             connection.connectTimeout = 8_000
             connection.readTimeout = 8_000
             connection.setRequestProperty("Accept", "application/vnd.github+json")
@@ -33,7 +45,7 @@ object UpdateChecker {
                 val payload = JSONObject(readBounded(stream).toString(Charsets.UTF_8))
                 Result(
                     latestVersion = payload.optString("tag_name").removePrefix("v"),
-                    releaseUrl = payload.optString("html_url").takeIf(String::isNotBlank),
+                    releaseUrl = trustedRelease(payload.optString("html_url")),
                     error = null
                 )
             }

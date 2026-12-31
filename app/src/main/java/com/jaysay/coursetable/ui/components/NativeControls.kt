@@ -31,11 +31,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.error
@@ -107,17 +113,27 @@ fun AppSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier:
     enabled: Boolean = true) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
-    val thumbWidth by animateDpAsState(if (pressed) 32.dp else 27.dp, Motion.snappy(), label = "thumbWidth")
-    val progress by animateFloatAsState(if (checked) 1f else 0f, Motion.snappy(), label = "switchThumb")
-    val track by animateColorAsState(if (checked) MaterialTheme.colorScheme.primary else
+    val thumbWidthState = animateDpAsState(if (pressed) 32.dp else 27.dp, Motion.snappy(), label = "thumbWidth")
+    val progressState = animateFloatAsState(if (checked) 1f else 0f, Motion.snappy(), label = "switchThumb")
+    val trackState = animateColorAsState(if (checked) MaterialTheme.colorScheme.primary else
         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f), Motion.eased(160), label = "switchTrack")
     Box(modifier.sizeIn(minWidth = 51.dp, minHeight = 48.dp)
         .pressScale(source, 0.96f, pressedAlpha = 1f)
         .then(if (onCheckedChange == null) Modifier else Modifier.toggleable(checked, source, null,
             enabled, Role.Switch, onCheckedChange)).alpha(if (enabled) 1f else 0.4f), Alignment.Center) {
-        Box(Modifier.size(51.dp, 31.dp).clip(CircleShape).background(track)) {
-            Box(Modifier.offset(x = 2.dp + (47.dp - thumbWidth) * progress.coerceIn(-0.04f, 1.04f), y = 2.dp)
-                .size(thumbWidth, 27.dp)
+        Box(Modifier.size(51.dp, 31.dp).clip(CircleShape).drawBehind { drawRect(trackState.value) }) {
+            Box(Modifier
+                .offset {
+                    val tw = thumbWidthState.value.toPx()
+                    val progress = progressState.value.coerceIn(-0.04f, 1.04f)
+                    IntOffset((2.dp.toPx() + (47.dp.toPx() - tw) * progress).roundToInt(), 2.dp.roundToPx())
+                }
+                .layout { measurable, _ ->
+                    val twPx = thumbWidthState.value.roundToPx()
+                    val thPx = 27.dp.roundToPx()
+                    val placeable = measurable.measure(Constraints.fixed(twPx, thPx))
+                    layout(twPx, thPx) { placeable.placeRelative(0, 0) }
+                }
                 .shadow(2.dp, CircleShape).background(Color.White, CircleShape))
         }
     }
@@ -127,21 +143,29 @@ fun AppSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier:
 fun AppCheckbox(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier,
     enabled: Boolean = true) {
     val source = remember { MutableInteractionSource() }
-    val color by animateColorAsState(if (checked) MaterialTheme.colorScheme.primary else Color.Transparent,
+    val colorState = animateColorAsState(if (checked) MaterialTheme.colorScheme.primary else Color.Transparent,
         Motion.eased(150), label = "checkFill")
-    val outline by animateColorAsState(if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+    val outlineState = animateColorAsState(if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
         Motion.eased(150), label = "checkBorder")
-    val checkScale by animateFloatAsState(if (checked) 1f else 0f, Motion.snappy(), label = "checkScale")
-    val checkAlpha by animateFloatAsState(if (checked) 1f else 0f, Motion.eased(120), label = "checkAlpha")
+    val checkScaleState = animateFloatAsState(if (checked) 1f else 0f, Motion.snappy(), label = "checkScale")
+    val checkAlphaState = animateFloatAsState(if (checked) 1f else 0f, Motion.eased(120), label = "checkAlpha")
     Box(modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
         .pressScale(source, pressedScale = 0.88f)
         .then(if (onCheckedChange == null) Modifier else Modifier.toggleable(checked, source, null,
             enabled, Role.Checkbox, onCheckedChange)).alpha(if (enabled) 1f else 0.4f), Alignment.Center) {
-        Box(Modifier.size(23.dp).background(color, CircleShape).border(1.dp, outline, CircleShape), Alignment.Center) {
+        Box(
+            Modifier.size(23.dp).drawBehind {
+                val stroke = 1.dp.toPx()
+                val radius = size.minDimension / 2f
+                drawCircle(color = colorState.value, radius = radius)
+                drawCircle(color = outlineState.value, radius = (radius - stroke / 2f).coerceAtLeast(0f), style = Stroke(stroke))
+            },
+            Alignment.Center
+        ) {
             Icon(Icons.Rounded.Check, null, Modifier.size(17.dp).graphicsLayer {
-                scaleX = checkScale.coerceAtLeast(0f)
+                scaleX = checkScaleState.value.coerceAtLeast(0f)
                 scaleY = scaleX
-                alpha = checkAlpha
+                alpha = checkAlphaState.value
             }, tint = MaterialTheme.colorScheme.onPrimary)
         }
     }
@@ -153,16 +177,26 @@ fun AppRadioButton(selected: Boolean, onClick: (() -> Unit)?, modifier: Modifier
     val source = remember { MutableInteractionSource() }
     val accent = if (enabled) colors.selectedColor else colors.disabledSelectedColor
     val ring = if (enabled) colors.unselectedColor else colors.disabledUnselectedColor
-    val outline by animateColorAsState(if (selected) accent else ring, Motion.eased(150), label = "radioRing")
-    val dotScale by animateFloatAsState(if (selected) 1f else 0f, Motion.snappy(), label = "radioDot")
+    val outlineState = animateColorAsState(if (selected) accent else ring, Motion.eased(150), label = "radioRing")
+    val dotScaleState = animateFloatAsState(if (selected) 1f else 0f, Motion.snappy(), label = "radioDot")
     Box(modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
         .pressScale(source, pressedScale = 0.88f)
         .then(if (onClick == null) Modifier else Modifier.selectable(selected, source, null, enabled,
             Role.RadioButton, onClick)), Alignment.Center) {
         // 未选中同样画出外环：否则整组选项里只有当前项可见，其余是空白。
-        Box(Modifier.size(22.dp).border(1.5.dp, outline, CircleShape), Alignment.Center) {
+        Box(
+            Modifier.size(22.dp).drawBehind {
+                val stroke = 1.5.dp.toPx()
+                drawCircle(
+                    color = outlineState.value,
+                    radius = (size.minDimension / 2f - stroke / 2f).coerceAtLeast(0f),
+                    style = Stroke(stroke)
+                )
+            },
+            Alignment.Center
+        ) {
             Box(Modifier.size(11.dp).graphicsLayer {
-                scaleX = dotScale.coerceAtLeast(0f)
+                scaleX = dotScaleState.value.coerceAtLeast(0f)
                 scaleY = scaleX
             }.background(accent, CircleShape))
         }

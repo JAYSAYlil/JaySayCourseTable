@@ -67,7 +67,8 @@ fun ImportConfirmScreen(
     preview: ImportPreview,
     warnings: List<String>,
     onConfirm: (List<Course>) -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    sources: List<String> = emptyList()
 ) {
     var selectedIndices by remember(preview) {
         mutableStateOf(preview.items.filter(ImportPreviewItem::selectedByDefault).map { it.index }.toSet())
@@ -152,6 +153,7 @@ fun ImportConfirmScreen(
                 val isSelected = item.index in selectedIndices
                 ImportCourseItem(
                     item = item,
+                    sourceCell = sources.getOrNull(item.index),
                     selected = isSelected,
                     selectable = selectable,
                     onSelectedChange = { checked ->
@@ -225,6 +227,7 @@ private fun WarningPanel(warnings: List<String>) {
 @Composable
 private fun ImportCourseItem(
     item: ImportPreviewItem,
+    sourceCell: String?,
     selected: Boolean,
     selectable: Boolean,
     onSelectedChange: (Boolean) -> Unit
@@ -235,7 +238,8 @@ private fun ImportCourseItem(
             .pressScale(interaction, 0.97f)
             .testTag("import-item-" + item.index)
             .clickable(interactionSource = interaction, indication = null, enabled = selectable) { onSelectedChange(!selected) },
-        selected = selected
+        selected = selected,
+        animateSelection = true
     ) {
         Row(
             modifier = Modifier.padding(start = 8.dp, end = AppSpacing.cardInner, top = 6.dp, bottom = AppSpacing.cardInner),
@@ -266,6 +270,10 @@ private fun ImportCourseItem(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (sourceCell != null) {
+                    Text(stringResource(R.string.import_grid_source, sourceCell),
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                }
                 if (item.status == ImportItemStatus.CONFLICT) {
                     Spacer(Modifier.height(5.dp))
                     item.conflicts.take(3).forEach { conflict ->

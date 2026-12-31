@@ -31,8 +31,8 @@ object WorkbookTextExtractor {
                 byteArrayOf(0xD0.toByte(), 0xCF.toByte(), 0x11.toByte(), 0xE0.toByte())
             )
             when {
-                isXlsx -> MinimalXlsxReader.read(pushback)
-                isXls -> LegacyXlsReader.read(pushback)
+                isXlsx -> MinimalXlsxReader.read(pushback, GridBudget(ai = true))
+                isXls -> LegacyXlsReader.read(pushback, GridBudget(ai = true))
                 else -> throw IllegalArgumentException("请选择有效的 .xls 或 .xlsx 文件")
             }
         }

@@ -1,6 +1,9 @@
 package com.jaysay.coursetable.data.repository
 
 import android.content.Context
+import com.jaysay.coursetable.data.storage.DataFiles
+import com.jaysay.coursetable.data.preferences.AppPreferences
+import com.jaysay.coursetable.data.preferences.PreferencesManager
 import androidx.compose.runtime.Immutable
 import com.jaysay.coursetable.data.history.CourseHistoryStore
 import com.jaysay.coursetable.data.history.CourseSnapshotDiff
@@ -52,37 +55,53 @@ data class TableData(
 }
 
 class CourseRepository private constructor(
+    private val directory: File,
     private val store: AtomicFileStore,
     private val historyStore: CourseHistoryStore
 ) {
-    private val storageLock = Any()
+    private val primaryFile = File(directory, "tables.json")
+    // 仅在 DataFiles 锁内读写：每次写入前比对磁盘原始文本，避免重复反序列化和二次编码，
+    // 同时保证任何外部修改或损坏文件都会立即未命中并走完整校验与恢复路径。
+    private var cachedRawContent: String? = null
+    private var cachedTables: List<TableData>? = null
 
     constructor(context: Context) : this(context.filesDir)
 
     internal constructor(filesDir: File) : this(
-        AtomicFileStore(File(filesDir, "tables.json")),
+        filesDir, AtomicFileStore(File(filesDir, "tables.json")),
         CourseHistoryStore(File(filesDir, "course_history"))
     )
 
     suspend fun loadAllTables(): List<TableData> = withContext(Dispatchers.IO) {
-        synchronized(storageLock) {
+        DataFiles.access(directory) {
             // parseTables 内部经 TableDataJson.fromJson 已规范化，无需重复 normalize。
-            store.read(::parseTables) ?: listOf(TableData.placeholder())
+            readAndCacheLocked() ?: listOf(TableData.placeholder())
+        }
+    }
+
+    /** Widgets and receivers need the active index and tables from the same revision. */
+    internal suspend fun loadPair() = withContext(Dispatchers.IO) {
+        DataFiles.access(directory) {
+            val tables = readAndCacheLocked() ?: listOf(TableData.placeholder())
+            val settings = runCatching { PreferencesManager(directory).readLocked() }.getOrDefault(AppPreferences())
+            tables to settings
         }
     }
 
     suspend fun saveAllTables(tables: List<TableData>) = withContext(Dispatchers.IO) {
-        synchronized(storageLock) {
-            persistWithHistory(encodeTables(tables), tables, replaceWithValidated = false)
+        DataFiles.access(directory) {
+            val normalized = TableDataJson.normalize(tables)
+            persistWithHistory(encodeNormalizedTables(normalized), normalized, replaceWithValidated = false)
         }
     }
 
     /** 仅供已经由 [com.jaysay.coursetable.data.backup.BackupCodec] 严格校验的完整备份恢复。 */
     suspend fun restoreValidatedTables(tables: List<TableData>) = withContext(Dispatchers.IO) {
-        synchronized(storageLock) {
+        DataFiles.access(directory) {
+            val normalized = TableDataJson.normalize(tables)
             persistWithHistory(
-                content = encodeTables(tables),
-                tables = tables,
+                content = encodeNormalizedTables(normalized),
+                tables = normalized,
                 replaceWithValidated = true,
                 allowCorruptCurrent = true
             )
@@ -90,28 +109,57 @@ class CourseRepository private constructor(
     }
 
     suspend fun listSnapshots(): List<CourseSnapshotSummary> = withContext(Dispatchers.IO) {
-        synchronized(storageLock) { historyStore.listSnapshots(::parseTables) }
+        DataFiles.access(directory) { historyStore.listSnapshots(::parseTables) }
     }
 
     suspend fun previewSnapshot(id: String): CourseSnapshotDiff = withContext(Dispatchers.IO) {
-        synchronized(storageLock) {
-            val current = store.read(::parseTables) ?: listOf(TableData.placeholder())
+        DataFiles.access(directory) {
             val target = historyStore.loadSnapshot(id, ::parseTables).tables
-            CourseSnapshotDiffer.compare(current, target)
+            try {
+                val current = store.read(::parseTables) ?: listOf(TableData.placeholder())
+                CourseSnapshotDiffer.compare(current, target)
+            } catch (_: DataCorruptionException) {
+                CourseSnapshotDiff(0, 0, 0, currentUnavailable = true)
+            }
         }
     }
 
     /** 恢复前也保存当前有效状态；损坏主数据不会被写入历史。 */
     suspend fun restoreSnapshot(id: String): List<TableData> = withContext(Dispatchers.IO) {
-        synchronized(storageLock) {
+        DataFiles.access(directory) {
             val target = historyStore.loadSnapshot(id, ::parseTables).tables
             persistWithHistory(
-                content = encodeTables(target),
+                content = encodeNormalizedTables(target),
                 tables = target,
                 replaceWithValidated = true,
                 allowCorruptCurrent = true
             )
             target
+        }
+    }
+
+    internal suspend fun snapshotTables(id: String) = withContext(Dispatchers.IO) {
+        DataFiles.access(directory) { historyStore.loadSnapshot(id, ::parseTables).tables }
+    }
+
+    internal suspend fun saveTogether(
+        tables: List<TableData>, preferences: AppPreferences, restoring: Boolean = false
+    ): List<TableData> = withContext(Dispatchers.IO) {
+        val normalized = TableDataJson.normalize(tables)
+        val content = encodeNormalizedTables(normalized)
+        synchronized(DataFiles) {
+            try {
+                DataFiles.transaction(directory) {
+                    persistWithHistory(content, normalized, replaceWithValidated = restoring, allowCorruptCurrent = restoring)
+                    PreferencesManager(directory).writeLocked(preferences)
+                    normalized
+                }
+            } catch (failure: Throwable) {
+                // 偏好落盘或提交标记失败时，事务可能已回滚主文件。
+                cachedRawContent = null
+                cachedTables = null
+                throw failure
+            }
         }
     }
 
@@ -127,12 +175,34 @@ class CourseRepository private constructor(
         return TableDataJson.fromJson(array, requireEveryRowValid = true)
     }
 
-    private fun encodeTables(tables: List<TableData>): String {
-        val normalized = TableDataJson.normalize(tables)
+    private fun encodeNormalizedTables(normalized: List<TableData>): String {
         return JSONObject()
             .put("schemaVersion", SCHEMA_VERSION)
             .put("tables", TableDataJson.toArray(normalized))
             .toString(2)
+    }
+
+    private fun readAndCacheLocked(): List<TableData>? =
+        readCurrentForPersist(allowCorruptCurrent = false)?.first
+
+    private fun readCurrentForPersist(allowCorruptCurrent: Boolean): Pair<List<TableData>, String>? {
+        val raw = if (primaryFile.exists()) runCatching { primaryFile.readText(Charsets.UTF_8) }.getOrNull() else null
+        if (raw != null && raw == cachedRawContent) {
+            cachedTables?.let { return it to raw }
+        }
+        // 原文和解析结果必须来自同一次校验，包括从 .bak 恢复的情况。
+        // 不在解析后重新读取路径，否则外部替换文件会把新原文与旧表绑定。
+        cachedRawContent = null
+        cachedTables = null
+        val current = try {
+            store.read { content -> parseTables(content) to content }
+        } catch (error: DataCorruptionException) {
+            if (!allowCorruptCurrent) throw error
+            null
+        } ?: return null
+        cachedRawContent = current.second
+        cachedTables = current.first
+        return current
     }
 
     private fun persistWithHistory(
@@ -141,16 +211,12 @@ class CourseRepository private constructor(
         replaceWithValidated: Boolean,
         allowCorruptCurrent: Boolean = false
     ) {
-        val currentTables = try {
-            store.read(::parseTables)
-        } catch (error: DataCorruptionException) {
-            if (!allowCorruptCurrent) throw error
-            null
-        }
-        val currentContent = currentTables?.let(::encodeTables)
+        val current = readCurrentForPersist(allowCorruptCurrent)
+        val currentTables = current?.first
+        val currentContent = current?.second
         // 典型的设置/页面回调可能重复提交同一状态；不落盘也不创建快照，
         // 减少 JSON 编码、文件同步和闪存写入。
-        if (currentContent == content) return
+        if (currentContent == content && !replaceWithValidated) return
         if (currentTables != null && currentContent != null) {
             // 仅展示偏好（视图模式）变化时不产生课程历史快照：
             // 该快照与上一次课程内容完全相同，只会浪费磁盘并干扰历史回溯。
@@ -165,6 +231,8 @@ class CourseRepository private constructor(
             }
         }
         if (replaceWithValidated) store.replaceWithValidated(content) else store.write(content)
+        cachedRawContent = content
+        cachedTables = tables
     }
 
     private fun withoutDisplayPreference(table: TableData) = table.copy(viewMode = ScheduleViewMode.WEEK)
@@ -198,6 +266,7 @@ object TableDataJson {
     }
 
     private fun parseTable(obj: JSONObject, strict: Boolean): TableData {
+        if (strict) require(!obj.has("courses") || obj.optJSONArray("courses") != null)
         val coursesArray = obj.optJSONArray("courses") ?: JSONArray()
         val courses = CourseSeriesIds.ensure((0 until coursesArray.length()).mapNotNull { index ->
             runCatching { parseCourse(coursesArray.getJSONObject(index)) }.getOrNull()
@@ -272,7 +341,7 @@ object TableDataJson {
     private fun parseCourse(obj: JSONObject): Course {
         val weeksArray = obj.optJSONArray("weeks") ?: JSONArray()
         val weeks = (0 until weeksArray.length()).mapNotNull { index ->
-            runCatching { weeksArray.getInt(index) }.getOrNull()
+            weeksArray.getInt(index)
         }
         return Course(
             courseId = obj.optString("courseId"), courseName = obj.optString("courseName"),

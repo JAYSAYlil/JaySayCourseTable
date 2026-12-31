@@ -118,6 +118,47 @@ class AgendaListCalculatorTest {
         )
     }
 
+    @Test
+    fun filterGroupsMatchesFullRecalculationWithExceptionsAndSuspendedWeeks() {
+        val start = LocalDate.parse("2026-02-23")
+        val makeup = course("makeup", "补课实验", day = 3, weeks = listOf(1), teacher = "赵老师", classroom = "E505")
+        val courses = listOf(
+            course("math", "高等数学", day = 1, weeks = listOf(1, 2, 3), teacher = "王老师", classroom = "A101"),
+            course("phys", "大学物理", day = 2, weeks = listOf(1, 3), teacher = "李老师", classroom = "B202"),
+            course("eng", "大学英语", day = 1, weeks = listOf(1, 2), teacher = "陈老师", classroom = "C303")
+        )
+        val exceptions = listOf(
+            ScheduleDateException(date = "2026-02-24", type = ScheduleExceptionType.DAY_OFF, title = "校庆"),
+            ScheduleDateException(date = "2026-02-25", type = ScheduleExceptionType.MAKEUP, title = "补实验", makeupCourse = makeup),
+            ScheduleDateException(date = "2026-03-09", type = ScheduleExceptionType.COURSE_CANCELLED, courseSeriesKey = courses[0].seriesKey)
+        )
+        val excluded = setOf(2)
+        val baseGroups = AgendaListCalculator.calculate(
+            courses = courses,
+            periods = periods,
+            semesterStart = start.toString(),
+            totalWeeks = 3,
+            fromDate = start,
+            excludedWeeks = excluded,
+            exceptions = exceptions,
+            searchQuery = ""
+        )
+        val queries = listOf("", "   ", "高等", "李老师 B202", "补课", "E505", "不存在")
+        for (query in queries) {
+            val expected = AgendaListCalculator.calculate(
+                courses = courses,
+                periods = periods,
+                semesterStart = start.toString(),
+                totalWeeks = 3,
+                fromDate = start,
+                excludedWeeks = excluded,
+                exceptions = exceptions,
+                searchQuery = query
+            )
+            assertEquals("query=$query", expected, AgendaListCalculator.filterGroups(baseGroups, query))
+        }
+    }
+
     private fun course(
         id: String,
         name: String,

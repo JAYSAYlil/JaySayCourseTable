@@ -19,6 +19,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -37,6 +39,11 @@ import com.jaysay.coursetable.ui.components.ConfirmationSheetTitle
 import com.jaysay.coursetable.ui.components.rememberSheetDismiss
 import com.jaysay.coursetable.ui.theme.*
 
+private class TableReference(private val table: TableData) {
+    override fun equals(other: Any?) = other is TableReference && table === other.table
+    override fun hashCode() = System.identityHashCode(table)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TableManageScreen(
@@ -48,19 +55,21 @@ fun TableManageScreen(
     onRename: (Int, String) -> Unit,
     onDuplicate: (Int) -> Unit,
     onArchive: (Int, Boolean) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    tableKeys: List<Any> = tables.map(::TableReference)
 ) {
     BackHandler(onBack = onBack)
-    var pendingDeleteIndex by remember { mutableStateOf<Int?>(null) }
+    val liveCount = tables.count { !it.archived }
+    var pendingDelete by remember { mutableStateOf<Pair<Any, TableData>?>(null) }
 
-    pendingDeleteIndex?.let { index ->
-        val table = tables.getOrNull(index)
-        if (table != null) {
+    pendingDelete?.let { (target, table) ->
+        key(target) {
+            var closing by remember { mutableStateOf(false) }
             val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             val dismiss = rememberSheetDismiss(sheetState)
             // 与课程详情的删除确认保持同一材质：底部抽屉 + AppShapes.sheet + 整宽操作按钮。
             ModalBottomSheet(
-                onDismissRequest = { pendingDeleteIndex = null },
+                onDismissRequest = { pendingDelete = null },
                 sheetState = sheetState,
                 shape = AppShapes.sheet,
                 containerColor = MaterialTheme.colorScheme.surface
@@ -82,9 +91,12 @@ fun TableManageScreen(
                     Spacer(Modifier.height(4.dp))
                     Button(
                         onClick = {
-                            dismiss {
-                            pendingDeleteIndex = null
-                            onDelete(index)
+                            if (!closing) {
+                                closing = true
+                                // 确认即交给 ViewModel，收起动画与写盘并行，不能让手势中断吞掉删除。
+                                val index = tableKeys.indexOf(target)
+                                if (index >= 0) onDelete(index)
+                                dismiss { pendingDelete = null }
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
@@ -97,7 +109,12 @@ fun TableManageScreen(
                         Text(stringResource(R.string.table_delete_confirm))
                     }
                     TextButton(
-                        onClick = { dismiss { pendingDeleteIndex = null } },
+                        onClick = {
+                            if (!closing) {
+                                closing = true
+                                dismiss { pendingDelete = null }
+                            }
+                        },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(stringResource(R.string.table_cancel))
@@ -121,18 +138,20 @@ fun TableManageScreen(
             verticalArrangement = Arrangement.spacedBy(AppSpacing.md)
         ) {
             tables.forEachIndexed { idx, table ->
-                // key(idx) 让每行的编辑状态与课表身份绑定，删除/插入行时状态不会串位
-                key(idx) {
+                val rowKey = tableKeys[idx]
+                key(rowKey) {
                     var editing by remember { mutableStateOf(false) }
                     var editName by remember { mutableStateOf(table.name) }
 
                     val rowInteraction = remember { MutableInteractionSource() }
                     AppPanel(
                         modifier = Modifier.pressScale(rowInteraction, 0.97f),
-                        selected = idx == activeIndex
+                        selected = idx == activeIndex,
+                        animateSelection = true
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth()
+                                .semantics { selected = idx == activeIndex }
                                 .clickable(
                                     interactionSource = rowInteraction,
                                     indication = null,
@@ -184,10 +203,10 @@ fun TableManageScreen(
 
                                         TableActions(
                                             archived = table.archived,
-                                            canDelete = tables.size > 1,
+                                            canDelete = table.archived || liveCount > 1,
                                             onDuplicate = { onDuplicate(idx) },
                                             onArchive = { onArchive(idx, !table.archived) },
-                                            onDelete = { pendingDeleteIndex = idx }
+                                            onDelete = { pendingDelete = rowKey to table }
                                         )
                                     }
                                 }

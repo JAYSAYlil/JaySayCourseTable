@@ -28,6 +28,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -46,9 +48,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import com.jaysay.coursetable.util.TimeUtils
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ScrollState
 import androidx.compose.animation.AnimatedVisibility
+import com.jaysay.coursetable.ui.screen.LocalCurrentMinuteState
 import com.jaysay.coursetable.ui.screen.NextWeekPane
+import com.jaysay.coursetable.ui.screen.rememberCurrentMinute
+import com.jaysay.coursetable.util.LocalTodayState
 import com.jaysay.coursetable.util.rememberToday
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -61,6 +66,8 @@ import com.jaysay.coursetable.data.backup.AutoBackup
 import com.jaysay.coursetable.data.backup.BackupData
 import com.jaysay.coursetable.data.model.Course
 import com.jaysay.coursetable.data.model.CourseImportAnalyzer
+import com.jaysay.coursetable.data.model.ImportPreview
+import kotlinx.coroutines.ensureActive
 import com.jaysay.coursetable.data.model.CourseSeriesOperations
 import com.jaysay.coursetable.data.model.CourseSeriesUndo
 import com.jaysay.coursetable.data.parser.ExcelParser
@@ -167,6 +174,9 @@ class MainActivity : ComponentActivity() {
                 uri,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             )
+        }.onFailure {
+            showSaveError(it)
+            return@registerForActivityResult
         }
         model.updatePreferences(
             model.state.preferences.copy(autoBackupUri = uri.toString(), autoBackupEnabled = true),
@@ -201,7 +211,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         model = ViewModelProvider(this)[MainViewModel::class.java]
         captureCourseRequest(intent)
-        AppShortcuts.install(this)
+        // 动态快捷方式安装涉及 Binder IPC，迁至后台线程并保证每进程只执行一次，加速冷启动首帧。
+        val appContext = applicationContext
+        lifecycleScope.launch(Dispatchers.Default) {
+            AppShortcuts.installOnce(appContext)
+        }
         fileTransfer = ImportExportCoordinator(
             activity = this,
             model = model,
@@ -218,7 +232,31 @@ class MainActivity : ComponentActivity() {
     @Composable
     internal fun AppContent() {
         Box(Modifier.fillMaxSize()) {
-            val today = rememberToday().value
+            model.pendingSheets?.let { (uri, sheets) ->
+                com.jaysay.coursetable.ui.components.AppAlertDialog(
+                    onDismissRequest = { model.pendingSheets = null },
+                    title = { Text(stringResource(R.string.import_choose_sheet)) },
+                    text = {
+                        LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                            items(sheets) { sheet ->
+                                TextButton(
+                                    onClick = {
+                                        model.pendingSheets = null
+                                        fileTransfer.handleFileImport(uri, sheet)
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text(sheet) }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { model.pendingSheets = null }) { Text(stringResource(R.string.import_cancel)) }
+                    }
+                )
+            }
+            val todayState = rememberToday()
+            val currentMinuteState = rememberCurrentMinute()
+            val today = todayState.value
             // 屏幕位置持久化，Activity 重建（旋转/进程回收）后不会跳回主界面。
             var currentScreenOrdinal by rememberSaveable { mutableIntStateOf(Screen.MAIN.ordinal) }
             var aiImportOrigin by rememberSaveable { mutableStateOf(false) }
@@ -247,7 +285,14 @@ class MainActivity : ComponentActivity() {
             // 详情删除确认同理只持久化 seriesKey，课程对象在数据就绪后按系列还原。
             var pendingDeleteSeriesKey by rememberSaveable { mutableStateOf<String?>(null) }
             val state = model.state
-            val changeContext = remember(state.activeTableIndex, state.activeTable, state.currentWeek, state.isReadOnly) { Any() }
+            val activeTableSnapshot = state.activeTable
+            // 排除 viewMode：切视图不应重置弹窗/编辑上下文，也不触发多余的依赖变化。
+            val changeContext = remember(
+                state.activeTableIndex, activeTableSnapshot.courses, activeTableSnapshot.periods,
+                activeTableSnapshot.semesterStart, activeTableSnapshot.totalWeeks,
+                activeTableSnapshot.excludedWeeks, activeTableSnapshot.dateExceptions,
+                state.currentWeek, state.isReadOnly
+            ) { Any() }
             var pendingConflictChange by remember(changeContext) { mutableStateOf<PendingConflictChange?>(null) }
             var pendingMove by remember(changeContext) { mutableStateOf<Pair<Course, Int>?>(null) }
             var showPasteImportDialog by rememberSaveable { mutableStateOf(false) }
@@ -361,20 +406,32 @@ class MainActivity : ComponentActivity() {
                 // 课表或提醒相关偏好变化后重新调度上课提醒并刷新桌面小组件（覆盖式，频率低）。
                 // 只监听影响闹钟排布的字段，切主题、换背景等纯外观改动不再触发整轮取消重建。
                 val appContext = LocalContext.current.applicationContext
+                val reminderTable = state.tables.getOrNull(state.activeTableIndex)
                 LaunchedEffect(
-                    state.isLoading,
-                    state.tables,
-                    state.preferences.activeTableIndex,
-                    state.preferences.reminderEnabled,
-                    state.preferences.reminderMinutes,
-                    // 主题色变了也要刷新小组件，否则桌面还停在旧颜色上。
+                    state.isLoading, state.isReadOnly, state.activeTableIndex, state.preferences.reminderEnabled,
+                    state.preferences.reminderMinutes, reminderTable?.courses, reminderTable?.periods,
+                    reminderTable?.semesterStart, reminderTable?.totalWeeks, reminderTable?.excludedWeeks,
+                    reminderTable?.dateExceptions, reminderTable?.archived
+                ) {
+                    if (!state.isLoading && !state.isReadOnly) {
+                        withContext(Dispatchers.IO) {
+                            ReminderScheduler.rescheduleAll(appContext, state.tables, state.preferences)
+                        }
+                    }
+                }
+                LaunchedEffect(
+                    state.isLoading, state.activeTableIndex,
+                    reminderTable?.name, reminderTable?.courses, reminderTable?.periods,
+                    reminderTable?.semesterStart, reminderTable?.totalWeeks, reminderTable?.excludedWeeks,
+                    reminderTable?.dateExceptions, reminderTable?.weekLabels, reminderTable?.archived,
                     state.preferences.themeAccent
                 ) {
                     if (!state.isLoading) {
                         withContext(Dispatchers.IO) {
-                            ReminderScheduler.rescheduleAll(appContext, state.tables, state.preferences)
+                            if (CourseWidgetProvider.anyWidgetPresent(appContext)) {
+                                CourseWidgetProvider.requestUpdate(appContext)
+                            }
                         }
-                        CourseWidgetProvider.requestUpdate(appContext)
                     }
                 }
 
@@ -382,7 +439,7 @@ class MainActivity : ComponentActivity() {
                 var autoBackupRanForLaunch by rememberSaveable { mutableStateOf(false) }
                 LaunchedEffect(state.isLoading) {
                     val prefs = state.preferences
-                    if (state.isLoading || autoBackupRanForLaunch) return@LaunchedEffect
+                    if (state.isLoading || state.isReadOnly || autoBackupRanForLaunch) return@LaunchedEffect
                     if (!prefs.autoBackupEnabled || prefs.autoBackupUri.isBlank()) return@LaunchedEffect
                     autoBackupRanForLaunch = true
                     val uri = runCatching { Uri.parse(prefs.autoBackupUri) }.getOrNull()
@@ -397,28 +454,8 @@ class MainActivity : ComponentActivity() {
                         }
                 }
 
-                // 提醒暂停状态与权限检查涉及 SharedPreferences 读取，按触发时机缓存而非每次重组都读盘。
-                val reminderPauseStatus = remember(
-                    today, reminderStatusTick.intValue,
-                    state.activeTableIndex,
-                    state.currentWeek
-                ) {
-                    ReminderSuppression.activeLabel(
-                        this@MainActivity,
-                        state.activeTableIndex,
-                        state.currentWeek,
-                        today
-                    )
-                }
-                val reminderBlockers = if (state.preferences.reminderEnabled) {
-                    remember(reminderStatusTick.intValue) {
-                        ReminderPermissions.blockers(this@MainActivity)
-                    }
-                } else emptyList()
-                val widgetPresent = remember(reminderStatusTick.intValue) {
-                    // 实体版与毛玻璃版都算“已添加小组件”。
-                    CourseWidgetProvider.anyWidgetPresent(this@MainActivity)
-                }
+                // 提醒暂停状态、权限检查与小组件检查仅设置页使用，移入 Screen.SETTINGS 分支按需计算，
+                // 避免主课表页每次翻周都在主线程读 SharedPreferences 或做 AppWidgetManager IPC。
 
                 val stagedImport = model.stagedCourseImport
                 LaunchedEffect(stagedImport, currentScreenOrdinal, editing) {
@@ -691,6 +728,10 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
+                CompositionLocalProvider(
+                    LocalTodayState provides todayState,
+                    LocalCurrentMinuteState provides currentMinuteState
+                ) {
                 BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
                     .then(if (editing) Modifier.clearAndSetSemantics {} else Modifier)) {
                     val density = LocalDensity.current
@@ -720,8 +761,10 @@ class MainActivity : ComponentActivity() {
                     val homeInsets = if (parallel) Modifier.consumeWindowInsets(safe.only(WindowInsetsSides.End)) else Modifier
                     val paneInsets = if (parallel) Modifier.consumeWindowInsets(safe.only(WindowInsetsSides.Start)) else Modifier
                     val next = previewWeek(state.currentWeek, activeTable.totalWeeks)
-                    val gridScroll = key(state.activeTableIndex, next) { rememberScrollState() }
-                    val listScroll = key(state.activeTableIndex, next) { rememberScrollState() }
+                    // 只重置滚动值。这里切换可移动的 key 组会使后续 AnimatedContent 继续使用旧页面闭包。
+                    val activeKey = state.tableKeys[state.activeTableIndex]
+                    val gridScroll = rememberSaveable(activeKey, next, saver = ScrollState.Saver) { ScrollState(0) }
+                    val listScroll = rememberSaveable(activeKey, next, saver = ScrollState.Saver) { ScrollState(0) }
                     val dualGrid = layout.mode == PaneMode.GRIDS && next != null && state.courses.isNotEmpty()
                     AnimatedVisibility(
                         visible = parallel || currentScreen() == Screen.MAIN,
@@ -832,7 +875,28 @@ class MainActivity : ComponentActivity() {
                         screenStateHolder.SaveableStateProvider(screen.name) {
                         Box(Modifier.fillMaxSize().testTag("page-${screen.name}")) {
                         when (screen) {
-                            Screen.SETTINGS -> SettingsScreen(
+                            Screen.SETTINGS -> {
+                                val reminderPauseStatus = remember(
+                                    today, reminderStatusTick.intValue,
+                                    state.activeTableIndex,
+                                    state.currentWeek
+                                ) {
+                                    ReminderSuppression.activeLabel(
+                                        this@MainActivity,
+                                        state.activeTableIndex,
+                                        state.currentWeek,
+                                        today
+                                    )
+                                }
+                                val reminderBlockers = if (state.preferences.reminderEnabled) {
+                                    remember(reminderStatusTick.intValue) {
+                                        ReminderPermissions.blockers(this@MainActivity)
+                                    }
+                                } else emptyList()
+                                val widgetPresent = remember(reminderStatusTick.intValue) {
+                                    CourseWidgetProvider.anyWidgetPresent(this@MainActivity)
+                                }
+                                SettingsScreen(
                                 tableData = state.activeTable,
                                 preferences = state.preferences,
                                 onUpdatePrefs = { prefs ->
@@ -934,7 +998,8 @@ class MainActivity : ComponentActivity() {
                                 tablesCount = state.tables.size,
                                 readOnlyMessage = state.persistentDataError,
                                 onBack = navigateBack
-                            )
+                                )
+                            }
 
                             Screen.AI_CONVERT -> AiExcelConvertScreen(
                                 totalWeeks = state.activeTable.totalWeeks,
@@ -950,12 +1015,22 @@ class MainActivity : ComponentActivity() {
 
                             Screen.IMPORT_CONFIRM -> {
                                 stagedImport?.let { importResult ->
-                                    val preview = remember(importResult, state.courses) {
-                                        CourseImportAnalyzer.analyze(state.courses, importResult.courses)
+                                    val existing = state.courses
+                                    val preview = key(importResult, existing) {
+                                        produceState<ImportPreview?>(null) {
+                                            value = withContext(Dispatchers.Default) {
+                                                CourseImportAnalyzer.analyze(existing, importResult.courses) { ensureActive() }
+                                            }
+                                        }.value
                                     }
-                                    ImportConfirmScreen(
+                                    if (preview == null) {
+                                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            CircularProgressIndicator()
+                                        }
+                                    } else ImportConfirmScreen(
                                         preview = preview,
                                         warnings = importResult.errors,
+                                        sources = importResult.sources,
                                         onConfirm = { selected ->
                                             model.importCourses(selected, onComplete = { result ->
                                                 model.clearStagedCourseImport()
@@ -980,20 +1055,24 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
-                            Screen.TABLE_MANAGE -> TableManageScreen(
-                                tables = state.tables,
-                                activeIndex = state.activeTableIndex,
-                                onSelect = { idx ->
-                                    model.selectTable(idx, ::showSaveError)
-                                    currentScreenOrdinal = Screen.MAIN.ordinal
-                                },
-                                onDelete = { model.deleteTable(it, ::showSaveError) },
-                                onAdd = { model.addTable(::showSaveError) },
-                                onRename = { idx, name -> model.renameTable(idx, name, ::showSaveError) },
-                                onDuplicate = { model.duplicateTable(it, ::showSaveError) },
-                                onArchive = { index, archived -> model.setTableArchived(index, archived, ::showSaveError) },
-                                onBack = navigateBack
-                            )
+                            Screen.TABLE_MANAGE -> {
+                                val management = model.state
+                                TableManageScreen(
+                                    tables = management.tables,
+                                    tableKeys = management.tableKeys,
+                                    activeIndex = management.activeTableIndex,
+                                    onSelect = { idx ->
+                                        model.selectTable(idx, ::showSaveError)
+                                        currentScreenOrdinal = Screen.MAIN.ordinal
+                                    },
+                                    onDelete = { model.deleteTable(it, ::showSaveError) },
+                                    onAdd = { model.addTable(::showSaveError) },
+                                    onRename = { idx, name -> model.renameTable(idx, name, ::showSaveError) },
+                                    onDuplicate = { model.duplicateTable(it, ::showSaveError) },
+                                    onArchive = { index, archived -> model.setTableArchived(index, archived, ::showSaveError) },
+                                    onBack = navigateBack
+                                )
+                            }
 
                             Screen.AGENDA -> Scaffold(
                                 topBar = {
@@ -1103,6 +1182,7 @@ class MainActivity : ComponentActivity() {
                         }
                     )
                 }
+                }
             }
         }
     }
@@ -1130,6 +1210,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showError(prefix: String, error: Throwable) {
-        Toast.makeText(this, getString(R.string.main_error_format, prefix, error.message ?: getString(R.string.main_error_unknown)), Toast.LENGTH_LONG).show()
+        val reason = if (error is LastLiveTableException) getString(R.string.table_last_live_required)
+            else error.message ?: getString(R.string.main_error_unknown)
+        Toast.makeText(this, getString(R.string.main_error_format, prefix, reason), Toast.LENGTH_LONG).show()
     }
 }

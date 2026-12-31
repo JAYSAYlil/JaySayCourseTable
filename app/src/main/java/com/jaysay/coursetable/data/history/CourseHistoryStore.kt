@@ -18,7 +18,8 @@ data class CourseSnapshotSummary(
 data class CourseSnapshotDiff(
     val addedCourses: Int,
     val modifiedCourses: Int,
-    val deletedCourses: Int
+    val deletedCourses: Int,
+    val currentUnavailable: Boolean = false
 )
 
 data class CourseSnapshot(
@@ -41,7 +42,7 @@ class CourseHistoryStore(
     },
     private val minSnapshotIntervalMillis: Long = DEFAULT_MIN_SNAPSHOT_INTERVAL_MILLIS
 ) {
-    private val lock = Any()
+    private val lock = com.jaysay.coursetable.data.storage.DataFiles
 
     init {
         require(maxSnapshots > 0) { "快照保留数量必须大于 0" }

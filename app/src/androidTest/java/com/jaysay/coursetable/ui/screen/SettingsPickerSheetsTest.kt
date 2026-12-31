@@ -5,6 +5,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasScrollToIndexAction
+import com.jaysay.coursetable.ui.components.AppTimePickerSheet
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.Color
@@ -80,6 +85,22 @@ class SettingsPickerSheetsTest {
         composeRule.onNodeWithText("确定").performClick()
         composeRule.waitForIdle()
         assertEquals("2026-09-09", saved?.semesterStart)
+    }
+
+    @Test
+    fun confirmedTimeTracksRepeatedWheelChanges() {
+        var saved: Pair<Int, Int>? = null
+        composeRule.setContent {
+            JaySayTheme {
+                AppTimePickerSheet(8, 0, "时间", "确定", "取消", {}) { h, m -> saved = h to m }
+            }
+        }
+        fun wheel(tag: String) = composeRule.onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag(tag)))
+        wheel("time-picker-hour-wheel").performScrollToIndex(10)
+        wheel("time-picker-hour-wheel").performScrollToIndex(12)
+        wheel("time-picker-minute-wheel").performScrollToIndex(35)
+        composeRule.onNodeWithText("确定").performClick()
+        composeRule.runOnIdle { assertEquals(12 to 35, saved) }
     }
 
     @Test

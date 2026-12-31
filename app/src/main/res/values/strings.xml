@@ -125,7 +125,7 @@
     <string name="dialog_title_remove_from_week">"从本周移除课程？"</string>
     <string name="dialog_title_set_backup_password">"设置备份密码"</string>
     <string name="dialog_toast_check_format">"请检查格式"</string>
-    <string name="dialog_toast_column_index_invalid">"课程、星期、节次和周次列号必须大于 0"</string>
+    <string name="dialog_toast_column_index_invalid">"列号应为 1 到 50，教师和教室可填 0 表示不导入"</string>
     <string name="dialog_toast_no_course_parsed_prefix">"未解析到课程："</string>
     <string name="edit_apply_from_this_week">"应用到本周及以后周次"</string>
     <string name="edit_apply_to_all">"应用到全部周"</string>
@@ -353,6 +353,9 @@
     <string name="table_delete_dialog_title">"删除课表？"</string>
     <string name="table_duplicate_table">"复制课表"</string>
     <string name="table_edit">"编辑"</string>
+    <string name="shortcut_today">查看今天</string>
+    <string name="shortcut_add_course">新增课程</string>
+    <string name="table_last_live_required">至少需要保留一张使用中的课表</string>
     <string name="table_manage_title">"课表管理"</string>
     <string name="table_nav_back">"返回"</string>
     <string name="table_unarchive">"取消归档"</string>
@@ -432,7 +435,7 @@
     <string name="ai_provider_zhipu">智谱 GLM</string>
     <string name="ai_provider_aliyun">阿里云百炼 / 千问</string>
     <string name="ai_provider_custom">自定义兼容接口</string>
-    <string name="ai_provider_saved_key_invalid">已保存的 Key 无法解密，已安全删除，请重新填写。</string>
+    <string name="ai_provider_saved_key_invalid">已保存的密钥无法用于当前接口，请重新填写或删除。</string>
     <string name="ai_provider_store_error">本机保存失败，请检查存储空间或重新填写后重试。</string>
     <string name="ai_provider_config_saved">配置已保存到本机。</string>
     <string name="ai_provider_advanced_show">高级设置：修改模型</string>
@@ -494,4 +497,8 @@
     <string name="move_destination">第 %1$d 周 · %2$s</string>
     <string name="course_move_or_resize">拖中间移课 · 拉边调时长</string>
     <string name="resize_range">第 %1$d–%2$d 节 · 共 %3$d 节</string>
+    <string name="history_current_unavailable">当前课表损坏，无法比较差异。已校验历史版本，包含 %1$d 张课表、%2$d 条课程。是否恢复？</string>
+    <string name="conflict_calculating">计算中…</string>
+    <string name="import_choose_sheet">选择要导入的工作表</string>
+    <string name="import_grid_source">离线识别 · 来源 %1$s</string>
 </resources>

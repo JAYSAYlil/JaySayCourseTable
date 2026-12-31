@@ -8,6 +8,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +65,13 @@ class AiExcelConvertEntryTest {
         customProvider.performScrollTo().assertIsDisplayed().performClick()
         rule.onNodeWithTag("ai-excel-endpoint").performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag("ai-provider-test").performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithTag("ai-excel-endpoint").performTextInput("https://example.org/v1/chat/completions")
+        rule.onNodeWithTag("ai-excel-model").performTextInput("test")
+        rule.onNodeWithTag("ai-excel-api-key").performTextInput("dummy")
+        rule.onNodeWithTag("ai-provider-test").assertIsEnabled()
+        rule.onNodeWithTag("ai-excel-provider").performScrollTo().performClick()
+        customProvider.performScrollTo().performClick()
+        rule.onNodeWithTag("ai-provider-test").assertIsEnabled()
     }
 
     @Test

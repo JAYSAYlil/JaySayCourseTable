@@ -46,4 +46,9 @@ class AiProviderConfigTest {
         assertEquals(AiConnectionFailure.RATE_LIMIT, AiChatCompletionsClient.classifyConnectionResponse(429, byteArrayOf()))
         assertEquals(AiConnectionFailure.RESPONSE, AiChatCompletionsClient.classifyConnectionResponse(200, "not json".toByteArray()))
     }
+
+    @Test fun customSecretIsBoundToExactEndpoint() {
+        assertFalse(secretBinding("custom", "https://a.example/v1").contentEquals(secretBinding("custom", "https://b.example/v1")))
+        assertTrue(secretBinding("openai","").contentEquals("openai".toByteArray()))
+    }
 }

@@ -23,7 +23,7 @@ import java.time.ZoneId
 enum class ReminderEventKind { START, END }
 
 /**
- * 上课提醒调度器：按“学期周次 + 课程周次 + 节次时间”计算未来 7 天的课程实例，
+ * 上课提醒调度器：按“学期周次 + 课程周次 + 节次时间”计算未来 8 天的课程实例，长假跨至下一次上课，
  * 用 AlarmManager 精确（或近似）触发广播；提醒被触发时接收器会再次调度，
  * 形成滚动链，应用不打开也能持续提醒。
  */
@@ -33,6 +33,7 @@ object ReminderScheduler {
     const val EXTRA_SERIES_KEY = "extra_series_key"
     const val EXTRA_WEEK = "extra_week"
     const val EXTRA_DAY_OF_WEEK = "extra_day_of_week"
+    const val EXTRA_EXCEPTION_ID = "extra_exception_id"
     const val EXTRA_DATE = "extra_date"
     const val EXTRA_TITLE = "extra_title"
     const val EXTRA_INFO = "extra_info"
@@ -69,8 +70,9 @@ object ReminderScheduler {
             Configuration.UI_MODE_NIGHT_YES
     )
 
-    /** 基于当前课表与偏好重新调度活动课表未来 7 天的提醒（覆盖式，可重复调用）。 */
+    /** 基于当前课表与偏好重新调度活动课表未来 8 天的提醒（覆盖式，可重复调用）。 */
     fun rescheduleAll(context: Context, tables: List<TableData>, preferences: AppPreferences) {
+        if (tables.isEmpty()) return
         scheduleWindow(context, tables, preferences, replaceExisting = true)
         // 应用打开时顺带清理已过期的暂停状态（昨天/上周的暂停不再拦截）。
         val activeIndex = preferences.activeTableIndex.coerceIn(tables.indices)
@@ -91,6 +93,7 @@ object ReminderScheduler {
     }
 
     @SuppressLint("ApplySharedPref")
+    @Synchronized
     private fun scheduleWindow(
         context: Context,
         tables: List<TableData>,
@@ -108,13 +111,12 @@ object ReminderScheduler {
 
         val now = LocalDateTime.now()
         val nowMillis = System.currentTimeMillis()
-        val plans = ReminderCalculator.upcomingInstances(
+        val future = ReminderCalculator.futureInstances(
             courses = table.courses,
             semesterStart = table.semesterStart,
             totalWeeks = table.totalWeeks,
             periods = table.periods,
             fromDate = now.toLocalDate(),
-            days = SCHEDULE_WINDOW_DAYS,
             excludedWeeks = table.excludedWeeks.toSet(),
             exceptions = table.dateExceptions
         ).filter { instance ->
@@ -149,6 +151,8 @@ object ReminderScheduler {
             }
         }
 
+        // An empty holiday window must not break the chain. Keep the next teaching day.
+        val plans = future.windowOrNextDay(now.toLocalDate(), SCHEDULE_WINDOW_DAYS) { it.instance.date }
         // 先登记再调度；即使进程在中途终止，下次仍能取消已经提交给系统的部分闹钟。
         val registeredCodes = if (replaceExisting) {
             emptySet()
@@ -177,6 +181,7 @@ object ReminderScheduler {
             putExtra(EXTRA_SERIES_KEY, instance.course.seriesKey)
             putExtra(EXTRA_WEEK, instance.week)
             putExtra(EXTRA_DAY_OF_WEEK, instance.course.dayOfWeek)
+            putExtra(EXTRA_EXCEPTION_ID, instance.exceptionId)
             putExtra(EXTRA_DATE, instance.date.toString())
             putExtra(EXTRA_TITLE, instance.course.courseName)
             putExtra(
@@ -247,7 +252,7 @@ object ReminderScheduler {
     }
 
     private fun requestCode(tableIndex: Int, instance: CourseInstance, kind: ReminderEventKind): Int =
-        "$tableIndex|${instance.course.seriesKey}|${instance.date}|$kind".hashCode()
+        "$tableIndex|${instance.course.seriesKey}|${instance.date}|${instance.startMinute}|${instance.endMinute}|${instance.exceptionId}|$kind".hashCode()
 
     private fun registry(context: Context) =
         context.getSharedPreferences(REGISTRY_NAME, Context.MODE_PRIVATE)

@@ -18,6 +18,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import com.jaysay.coursetable.ui.theme.Motion
@@ -35,18 +38,19 @@ import kotlinx.coroutines.withTimeoutOrNull
  * 从机制上消除 sharedBounds 在 Pager/滚动容器中「不触发 / 越界 / 消失」的问题。
  *
  * 流程：
- * 1. 课程卡在 onGloballyPositioned 中持续把「可见卡片」的 root bounds 与底色
- *    写入注册表（视口外的同 series 卡片——例如 Pager 相邻周页——不覆盖）；
- * 2. 点击卡片时 [beginForward] 快照当前位置发起正向飞行，随后正常导航进详情；
+ * 1. 课程卡只注册坐标引用和底色，滚动时不计算矩形；
+ * 2. 点击卡片时 [beginForward] 绑定源卡片及位置快照，随后正常导航进详情；
  * 3. 详情头部完成测量后回写 bounds，overlay 拿到终点即用弹簧飞行；
- * 4. 离开详情页时 [onLeaveDetail] 以保存的快照发起反向飞行（卡片位置取注册表
- *    当前值，回退到快照值），完毕后清空全部状态。
+ * 4. [onLeaveDetail] 从实时头部位置飞回源卡片，源卡片已离屏则使用点击快照。
  */
 object HeroRegistry {
 
-    /** 课程卡 bounds（root 坐标）与底色，由可见卡片在布局回调中持续更新。 */
+    /** 课程卡 bounds（root 坐标）与底色；支持按需通过 [cardCoords] 读取最新位置，避免滚动/翻页每帧计算 boundsInRoot。 */
     internal val cardBounds = HashMap<String, Rect>()
+    internal val cardCoords = HashMap<String, LayoutCoordinates>()
     internal val cardColors = HashMap<String, Color>()
+    private var sourceCoords: LayoutCoordinates? = null
+    private var headerCoords: LayoutCoordinates? = null
 
     /** 详情头部 bounds；离开详情页时置空，等待下一次测量。 */
     var headerBounds by mutableStateOf<Rect?>(null)
@@ -69,6 +73,8 @@ object HeroRegistry {
     fun discardFlight() {
         request = null
         lastSpec = null
+        sourceCoords = null
+        headerCoords = null
         headerBounds = null
         lastFlightKey = null
         lastRect = null
@@ -91,23 +97,75 @@ object HeroRegistry {
         val forward: Boolean
     )
 
-    /** 课程卡点击时调用：快照当前可见位置发起正向飞行。 */
-    fun beginForward(key: String) {
-        val rect = cardBounds[key] ?: return
-        val color = cardColors[key] ?: return
+    /** 仅保存 LayoutCoordinates 引用与底色，避免翻页/滚动时每帧调用 boundsInRoot()。 */
+    fun registerCard(key: String, coords: LayoutCoordinates, color: Color) {
+        cardCoords[key] = coords
+        cardColors[key] = color
+    }
+
+    /** 卡片离开组合时仅移除自己注册的引用，防止离屏页误删可见页的记录。 */
+    fun unregisterCard(key: String, coords: LayoutCoordinates) {
+        if (sourceCoords === coords) sourceCoords = null
+        if (cardCoords[key] === coords) {
+            cardCoords.remove(key)
+        }
+    }
+
+    private fun LayoutCoordinates.visibleBounds(): Rect? {
+        if (!isAttached) return null
+        val rect = boundsInRoot()
+        val root = findRootCoordinates().size
+        return rect.takeIf {
+            !it.isEmpty && it.right > 0f && it.bottom > 0f && it.left < root.width && it.top < root.height
+        }
+    }
+
+    /** 仅首次布局唤醒正向飞行。滚动、下拉和回弹期间只保留引用。 */
+    fun registerHeader(coords: LayoutCoordinates) {
+        if (lastSpec == null) return
+        headerCoords = coords
+        if (headerBounds == null) headerBounds = coords.visibleBounds()
+    }
+
+    fun unregisterHeader(coords: LayoutCoordinates) {
+        if (headerCoords === coords) headerCoords = null
+    }
+
+    /** 课程卡点击时调用：直接用点击瞬间算出的可见位置发起正向飞行。 */
+    fun beginForward(key: String, rect: Rect, color: Color, sourceCoords: LayoutCoordinates? = null) {
+        this.sourceCoords = sourceCoords
+        headerCoords = null
+        headerBounds = null
+        cardBounds[key] = rect
+        cardColors[key] = color
         val spec = HeroRequest(key, color, rect, toHeader = null, forward = true)
         lastSpec = spec
         request = spec
     }
 
+    /** 课程卡点击时调用：快照当前可见位置发起正向飞行。 */
+    fun beginForward(key: String) {
+        val coords = cardCoords[key]
+        val liveRect = coords?.visibleBounds()
+        val rect = liveRect ?: cardBounds[key] ?: return
+        val color = cardColors[key] ?: return
+        beginForward(key, rect, color, coords.takeIf { liveRect != null })
+    }
+
     /** 离开详情页时调用：发起反向飞行并重置头部测量；无配对快照则无动作。 */
     fun onLeaveDetail() {
-        val liveHeader = headerBounds
-        headerBounds = null
         val spec = lastSpec ?: return
+        val header = headerCoords?.visibleBounds() ?: headerBounds ?: spec.toHeader
+        // 相邻周预热可能覆盖 cardCoords[key]，返回只能使用本次点击的实例。
+        val card = sourceCoords?.visibleBounds() ?: spec.fromCard
         lastSpec = null
-        val card = cardBounds[spec.key] ?: spec.fromCard
-        val header = liveHeader ?: spec.toHeader ?: return
+        sourceCoords = null
+        headerCoords = null
+        headerBounds = null
+        if (header == null) {
+            discardFlight()
+            return
+        }
         request = HeroRequest(spec.key, spec.color, card, header, forward = false)
     }
 

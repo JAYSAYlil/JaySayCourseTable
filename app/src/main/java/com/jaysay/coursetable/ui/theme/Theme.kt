@@ -11,7 +11,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
@@ -117,12 +117,14 @@ fun JaySayTheme(
         CompositionLocalProvider(LocalEnhancedContrast provides highContrast, LocalRippleConfiguration provides null) {
             // 页面交叉淡化时始终有与当前主题一致的底色，深色模式不会透出窗口默认白色。
             if (!view.isInEditMode) {
-                SideEffect {
-                    val window = (view.context as Activity).window
-                    // targetSdk 35 强制 edge-to-edge：系统栏始终透明，
-                    // 栏位颜色由 decorView 底色与页面 Compose 图层决定（自定义背景绘制在系统栏之后）。
-                    // 保留统一 edge-to-edge 坐标系，避免系统避让与 Compose Insets 重复叠加。
+                // targetSdk 35 强制 edge-to-edge：仅在窗口挂载或颜色/深浅色真实变化时更新，
+                // 避免每次主题作用域重组都触发 decorView 全屏 invalidate 和 WindowInsetsController IPC。
+                LaunchedEffect(view) {
+                    val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
                     WindowCompat.setDecorFitsSystemWindows(window, false)
+                }
+                LaunchedEffect(view, colors.background, isDark) {
+                    val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
                     window.decorView.setBackgroundColor(colors.background.toArgb())
                     WindowCompat.getInsetsController(window, view).apply {
                         isAppearanceLightStatusBars = !isDark

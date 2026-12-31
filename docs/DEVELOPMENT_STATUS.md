@@ -1,8 +1,32 @@
 # 开发交接状态
 
-更新时间：2026-12-22
+更新时间：2026-12-31
 
-## 本轮（v3.4.52，界面对齐、月视图响应与文案精简）
+## 本轮（v3.4.53，公开发布：离线导入原生引擎、全应用性能优化与交互修复）
+
+- 当前版本：3.4.53 / versionCode 173，公开发布。
+- 离线网格识别引擎：新增 `offline-import/` Rust 核心与 C JNI 桥接，生成 `arm64-v8a` / `armeabi-v7a` / `x86_64` / `x86` 四个 ABI 的 `liboffline_grid.so`（16 KiB 页对齐），保持现有 `.xls/.xlsx` 解析链路和体积预算不变。
+- 两轮全应用性能优化与 Compose 稳定性治理：
+  - 主课表与翻页：抽离 `EmptyCellsLayer`（仅订阅 `settledPage`）、`MonthPageSemanticsBox`、`ScheduleTopChrome`，隔离 `ScheduleNavigationRow`、`ViewModeMenuButton`、`AnimatedWeekProgressRuler`；取消视图切换时的逐帧高度动画并合并 `WEEK`/`WORK_WEEK` 内容键；`CourseCard` 合并 `.shadow + .clip` 为单层 `graphicsLayer`；`WeekDrag.cardInput` 去除常驻 `SideEffect` 与非拖课态图形层；`pressScale` 改为懒分配 `ModifierNodeElement`。
+  - 详情、日程、设置、弹窗与控件：`CourseDetailScreen` 下拉手势 0 重组；`AgendaScreen` 移除 `IntrinsicSize.Min` 双重测量与滚动期 `boundsInRoot()` 状态写入，新增 `AgendaListCalculator.filterGroups` 内存过滤；`AppPanel` 静态态零动画；`NativeControls` 与 `AppPickerSheets` 动画/滚动值下沉至绘制与图层阶段；`SettingsScreen` 异步计算 `NextReminderRow` 并隔离 `ThemeAccentSwatch`/`PeriodTimesSettingItem`；`CourseEditDialog` 拆出 `PeriodSelectorRow`/`WeekSelectorSection`/`CourseColorSelectorRow`。
+  - 数据层、冷启动与热路径分配：`CourseRepository` 增加磁盘原文实例缓存；`AppShortcuts.installOnce` 迁至后台线程；`MainActivity` 排除 `viewMode` 触发小组件刷新并将设置页检查移入 `Screen.SETTINGS`；`ScheduleGrid` 与 `CourseWidgetProvider` 用 `LocalTime.now()` 替换 `Calendar.getInstance()`；热路径 `Regex`/`DateTimeFormatter` 全部预编译或缓存。
+- 课表管理删除修复与全面审查加固：
+  - 主 Bug 修复：删除当前选中课表时确认抽屉收起动画被手势/状态中断可能取消 `hide()` 并吞掉 `onDelete`，且 `MainViewModel.deleteTable` 旧下标算法未优先选上一个未归档课表；同时 `TableManageScreen` 以 `idx` 为 key 且未由 `MainActivity` 显式订阅 `model.state`。现已改为确认立即提交 `onDelete`、`rememberSheetDismiss` 兜底 `CancellationException`、新增 `MainUiState.afterDeleting`（优先上一未归档课表，无则顺延下一张）、引入 `tableKeys` + `launchTableWrite` 锁内重定位、`ViewModeWriteGate` 改按 `tableKey` 追踪、`Screen.TABLE_MANAGE` 显式读取 `model.state` 并补齐 `R.string.table_last_live_required`。
+  - 其余修复：`NumberWheel` 重复滚动确认值更新、`ChineseCalendarUtils` 时区绑定缓存、`CourseRepository.saveTogether` 失败回滚清缓存与防错绑原文、`ScheduleNavigation` 月视图课数副标题居中防溢出、`AiExcelConvertScreen` 重选当前供应商不清空已填配置、`WeekDrag` 返回键完整重置、`AppShortcuts` 文案资源化与返回值校验、`MappedTextScheduleParser` 边界校验、`MinimalXlsxReader` 部件上限/DTD 扫描/SAX 共享字符串、`ReminderCalculator` `windowOrNextDay` 跨日窗口修正。
+  - 新增测试：`TableDeletionTest`（JVM）、`TableManageScreenTest`（Android UI）、以及 `MonthGridNavigationTest`/`SettingsPickerSheetsTest`/`AiExcelConvertEntryTest`/`CourseRepositoryHistoryTest`/`ReminderCalculatorTest`/Parser/Rust 边界回归用例。
+- 周视图快速翻页顶部胶囊实时响应优化：
+  - `CourseTableScreen.kt` 提升 `weekPagerState` 与命令状态 `weekRequests`（顶层与 `HorizontalPager` 页 lambda 组合期零读取滑动状态），在 `ScheduleTopChrome` 内直接订阅 `weekPagerState.currentPage`，跨过页面中线即刻同步顶部胶囊标题、课程数、本周高亮、进度标尺、校历提示、星期表头、回今日按钮、左右箭头及触觉反馈；`onLocateToday` 统一夹紧语义；`PeriodTitle` 关闭固定容器多余尺寸动画测量（`using null`）。
+  - `ScheduleNavigation.kt` 新增 `WeekRequests`、`WeekPagerSync` 与 `SyncWeekPager`，严格隔离连点异步回流覆写竞态（`1 → 2 → 3` 期间滞后的 `sourceWeek = 2` 不再拉回第 2 周）、显式命令序号打断惯性与旧动画、停稳上报后等待回流无闪回、切回周视图静默对齐、拖课优先显示 `drag.week` 且锚定 Pager、双栏右栏仅基于停稳周次计算。
+  - 新增测试：`ScheduleNavigationTest` 新增 13 项纯逻辑回归用例，`ViewPagingNavigationTest` 新增手指未松开时顶部胶囊跟随翻页的 UI 回归测试。
+- 全面恢复性能改造中丢失或受损的动效：
+  - `CourseTableScreen.kt`：恢复停课周/校历提示条（`CalendarContextStrip`）、周进度标尺（`WeekProgressRuler`）与日视图星期选择条（`DayChipRow`）的 `AnimatedVisibility` 弹性展开/收起及淡入淡出动画，通过 `rememberVisibleValue` 在退出收起期间缓存整行避免文案先闪变常规周；恢复视图切换 `scaleIn(Motion.interactive(), 0.985f)` 弹性微缩放淡入，七天 ↔ 五天保持单一 `HorizontalPager` 并以 GPU 图层 `Animatable` 还原微缩放淡入；恢复周页内停课空态 / 搜索无结果 / 网格的 `AnimatedContent` 淡入淡出。
+  - `HeroTransition.kt` / `ScheduleGrid.kt` / `AgendaScreen.kt` / `CourseDetailScreen.kt`：修复相邻周预热卡片覆写 `cardCoords` 导致详情页返回 Hero 飞偏的问题，以及下拉关闭详情页时未按需读取松手瞬间实时 header 位置的问题（翻页/滚动/下拉全程零重组）。
+  - `Tokens.kt` / `AppPickerSheets.kt`：`PressScaleNode` 将图层开关移入 placement 阶段消除按下/松手子树重测；恢复日期选择器选中数字绘制期颜色平滑渐变。
+  - 新增测试：`HeroTransitionSeedTest` 新增 4 项回归用例，`ViewPagingNavigationTest` 补齐校历条退出防闪与按压缩放测量 UI 回归测试。
+- 验证：Rust 单测 5 passed / 0 failed；`scripts/test-offline-import.ps1` 全量 JVM + JNI 测试 295 tests / 0 failures / 0 errors / 0 skipped；Release Lint 0 errors / 21 warnings / 1 hint；Debug / Release / DebugAndroidTest 构建通过；全量 Compose Compiler 报告 `total=147 restartable=130 skippable=130 non_skippable=0`。
+- 数据格式保持 `schemaVersion 4`，包名 `com.jaysay.coursetable` 与兼容升级签名保持不变。签名 APK 为 `JaySayCourseTable-v3.4.53-release.apk`（2,338,130 字节，SHA-256 `7C9CCD42BC76634A665F8D74ED4B71216FECB6AD31FA648EE8499DC297B983BC`，v2/v3 证书与 v3.4.52 一致，16 KiB 页对齐通过）。经用户真机实测确认后，已通过脱敏检查并公开发布 GitHub Release v3.4.53。
+
+## 上轮（v3.4.52，界面对齐、月视图响应与文案精简）
 
 - 当前版本：3.4.52 / versionCode 172，公开发布。
 - 搜索框共用 `AppSearchField`，提示和输入使用同一文字样式。统一单行字段标签，多行输入从顶部开始。调整设置、编辑、学期安排、AI 转换、课表管理与导入界面的图标和按钮间距。
@@ -309,15 +333,15 @@
 
 ## 版本与安全基线
 
-- 当前开发分支：main；本轮供应商预设与连接检测设计见 `docs/AI_PROVIDER_PRESETS_PLAN_2026-09-23.md`。
-- 当前公开发布：3.4.52 / versionCode 172（GitHub Release）。
-- 当前本地交付：3.4.52 / versionCode 172（签名 APK 与 SHA-256 已写入本地 `交付成品/`）。
-- 历史发布：v3.0.0、v3.1.0–v3.1.2、v3.2.0–v3.2.6、v3.3.2、v3.4.11、v3.4.12、v3.4.27、v3.4.31、v3.4.32、v3.4.36、v3.4.37、v3.4.38、v3.4.39、v3.4.40、v3.4.41、v3.4.50、v3.4.52。
+- 当前开发分支：main；离线导入原生引擎设计见 `docs/OFFLINE_IMPORT.md`。
+- 当前公开发布：3.4.53 / versionCode 173（GitHub Release）。
+- 当前本地交付：3.4.53 / versionCode 173（签名 APK 与 SHA-256 已写入本地 `交付成品/`）。
+- 历史发布：v3.0.0、v3.1.0–v3.1.2、v3.2.0–v3.2.6、v3.3.2、v3.4.11、v3.4.12、v3.4.27、v3.4.31、v3.4.32、v3.4.36、v3.4.37、v3.4.38、v3.4.39、v3.4.40、v3.4.41、v3.4.50、v3.4.52、v3.4.53。
 - 数据格式未变化：tables/preferences 仍 schemaVersion 4，可从 v2.17.1 直接覆盖升级。
 
 ## 自动化测试基线
 
-- 本轮 246 项 JVM 测试全部通过。Android UI 测试包已编译，设备端自动化测试未运行。
+- 本轮 5 项 Rust 单元测试与 295 项 JVM/JNI 测试全部通过（0 失败、0 错误、0 跳过）。Android UI 测试包已编译，设备端自动化测试未运行。
 - Release Lint 无错误；剩余提示为版本升级建议和状态装箱提示等非阻断项。
 - Debug APK 与 R8 压缩的 Release APK 均需在最终签名交付前重新生成并校验。
 - 普通推送：JVM 测试、Lint、Debug 构建和 Release 构建。

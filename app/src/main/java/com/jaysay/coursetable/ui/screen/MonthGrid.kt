@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -48,7 +50,7 @@ import com.jaysay.coursetable.ui.theme.AppShapes
 import com.jaysay.coursetable.ui.theme.pressScale
 import com.jaysay.coursetable.util.ChineseCalendarUtils
 import com.jaysay.coursetable.util.TimeUtils
-import com.jaysay.coursetable.util.rememberToday
+import com.jaysay.coursetable.util.rememberSharedToday
 import java.time.LocalDate
 import androidx.compose.ui.unit.Dp
 
@@ -57,6 +59,7 @@ import androidx.compose.ui.unit.Dp
  * 月份、周次、停课状态与课程列表在组合外一次性算好并 remember 缓存，
  * 重组期间不再重复解析日期异常与课程归属。
  */
+@Immutable
 private data class MonthDayData(
     val date: LocalDate,
     val inMonth: Boolean,
@@ -97,21 +100,20 @@ fun MonthGrid(
     preparedSchedule: ScheduleDateResolver.Prepared? = null,
     onDayClick: (date: java.time.LocalDate) -> Unit
 ) {
-    // 生命周期感知的“今天”：跨午夜、回到前台或时区变化后自动校准今日高亮，
-    // 不驱动月份锚点或翻页位置。
-    val today = rememberToday().value
+    // 复用宿主共享的“今天”状态，避免翻月/预热邻页重复注册 BroadcastReceiver IPC。
+    val today = rememberSharedToday().value
+    val resolvedPrepared = preparedSchedule ?: remember(courses, semesterStart, totalWeeks, excludedWeekSet, dateExceptions) {
+        ScheduleDateResolver.prepare(courses, semesterStart, totalWeeks, excludedWeekSet, dateExceptions)
+    }
     val cells = remember(
-        courses, preparedSchedule, monthStart, totalWeeks, semesterStart, excludedWeekSet, dateExceptions, weekLabels, today
+        resolvedPrepared, monthStart, totalWeeks, semesterStart, excludedWeekSet, weekLabels, today
     ) {
         buildMonthCells(
-            prepared = preparedSchedule ?: ScheduleDateResolver.prepare(
-                courses, semesterStart, totalWeeks, excludedWeekSet, dateExceptions
-            ),
+            prepared = resolvedPrepared,
             monthStart = monthStart,
             totalWeeks = totalWeeks,
             semesterStart = semesterStart,
             excludedWeekSet = excludedWeekSet,
-            dateExceptions = dateExceptions,
             weekLabels = weekLabels,
             today = today
         )
@@ -119,11 +121,16 @@ fun MonthGrid(
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val density = LocalDensity.current
+        val fontFamilyResolver = LocalFontFamilyResolver.current
         val measurer = rememberTextMeasurer()
-        val dateHeight = measurer.measure("日期Ag", TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold)).size.height.toFloat()
-        val detailHeight = measurer.measure("课程Ag", TextStyle(fontSize = 10.sp, lineHeight = 13.sp, fontWeight = FontWeight.Medium)).size.height.toFloat()
+        val (dateHeight, detailHeight, lunarWidth) = remember(measurer, density, fontFamilyResolver) {
+            Triple(
+                measurer.measure("日期Ag", TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold)).size.height.toFloat(),
+                measurer.measure("课程Ag", TextStyle(fontSize = 10.sp, lineHeight = 13.sp, fontWeight = FontWeight.Medium)).size.height.toFloat(),
+                measurer.measure("廿三", TextStyle(fontSize = 10.sp, lineHeight = 13.sp)).size.width
+            )
+        }
         val contentWidth = with(density) { (((maxWidth - 42.dp) / 7) - 8.dp).toPx() }
-        val lunarWidth = measurer.measure("廿三", TextStyle(fontSize = 10.sp, lineHeight = 13.sp)).size.width
         val headerHeight = with(density) { detailHeight.toDp() } + 8.dp
         // 大字体时允许竖向滚动，保住日期、特殊安排和课程计数，而不是裁掉最后几行。
         val minimumRow = with(density) { (dateHeight + detailHeight * 2).toDp() } + 16.dp
@@ -176,7 +183,6 @@ private fun buildMonthCells(
     totalWeeks: Int,
     semesterStart: String,
     excludedWeekSet: Set<Int>,
-    dateExceptions: List<ScheduleDateException>,
     weekLabels: Map<Int, String>,
     today: LocalDate
 ): List<List<MonthDayData>> {
@@ -186,18 +192,19 @@ private fun buildMonthCells(
     val lastDay = anchor.withDayOfMonth(anchor.lengthOfMonth())
     val dayOffset = java.time.temporal.ChronoUnit.DAYS.between(gridStart, lastDay).toInt()
     val rowCount = ((dayOffset + 1 + 6) / 7).coerceIn(5, 6)
+    val startDate = prepared.startDate
+    val exceptionsByDate = prepared.exceptionsByDate
     return (0 until rowCount).map { row ->
         (0 until 7).map { col ->
             val date = gridStart.plusDays((row * 7 + col).toLong())
             val calendarLabel = ChineseCalendarUtils.label(date)
-            val week = TimeUtils.semesterWeekOrNull(semesterStart, totalWeeks, date)
             val status = AcademicCalendarStatusResolver.day(
-                date, semesterStart, totalWeeks, excludedWeekSet, dateExceptions, weekLabels
+                date, startDate, totalWeeks, excludedWeekSet, exceptionsByDate, weekLabels
             )
             MonthDayData(
                 date = date,
                 inMonth = date.year == anchor.year && date.monthValue == anchor.monthValue,
-                semesterWeek = week,
+                semesterWeek = status.week,
                 dayOfWeek = date.dayOfWeek.value,
                 isToday = date == today,
                 suspended = status.suspendedWeek || status.dayOff,
@@ -228,33 +235,34 @@ private fun MonthDayCell(
     val primary = MaterialTheme.colorScheme.primary
     val outline = MaterialTheme.colorScheme.outlineVariant
     val isToday = cell.isToday
-    val statusText = when {
-        cell.dayOffTitle?.isNotBlank() == true -> cell.dayOffTitle
-        cell.holidayName?.isNotBlank() == true -> cell.holidayName
-        cell.suspended -> "停课"
-        cell.makeupCount > 0 -> "补课 ${cell.makeupCount}"
-        cell.cancelledCount > 0 -> "停 ${cell.cancelledCount}"
-        cell.weekLabel?.isNotBlank() == true -> cell.weekLabel
-        else -> null
+    val statusText = remember(cell) {
+        when {
+            cell.dayOffTitle?.isNotBlank() == true -> cell.dayOffTitle
+            cell.holidayName?.isNotBlank() == true -> cell.holidayName
+            cell.suspended -> "停课"
+            cell.makeupCount > 0 -> "补课 ${cell.makeupCount}"
+            cell.cancelledCount > 0 -> "停 ${cell.cancelledCount}"
+            cell.weekLabel?.isNotBlank() == true -> cell.weekLabel
+            else -> null
+        }
     }
-    // 月视图空间分配：日期格按高度分档展示。农历最先让位；
-    // 极矮行（六行月份 + 大字体 + 小屏）改用“N 门课”计数，
-    // 与头部“共 N 节课”的节数口径明确区分；停课/节假日状态任何档位都保留。
     val density = LocalDensity.current
-    val measuredLayout = monthCellLayout(
-        with(density) { (rowHeight - 11.dp).toPx() }, dateHeight, detailHeight,
-        with(density) { 2.dp.toPx() }, statusText != null, cell.courses.size
-    )
-    // 课程名始终优先显示，列宽不足时由 TextOverflow.Ellipsis 截断；
-    // 不再因为窄列直接退化成只有“共 N 节”。
-    val layout = measuredLayout.copy(lunar = measuredLayout.lunar && lunarFitsWidth)
-    val cellDescription = buildString {
-        append(cell.date)
-        append("，${cell.lunarText}")
-        cell.weekLabel?.let { append("，$it") }
-        statusText?.let { append("，$it") }
-        if (cell.courses.isNotEmpty()) append("，课程 ${cell.courses.joinToString("、") { it.courseName }}")
-        else append("，无课程")
+    val layout = remember(rowHeight, dateHeight, detailHeight, density, statusText != null, cell.courses.size, lunarFitsWidth) {
+        val measured = monthCellLayout(
+            with(density) { (rowHeight - 11.dp).toPx() }, dateHeight, detailHeight,
+            with(density) { 2.dp.toPx() }, statusText != null, cell.courses.size
+        )
+        measured.copy(lunar = measured.lunar && lunarFitsWidth)
+    }
+    val cellDescription = remember(cell, statusText) {
+        buildString {
+            append(cell.date)
+            append("，${cell.lunarText}")
+            cell.weekLabel?.let { append("，$it") }
+            statusText?.let { append("，$it") }
+            if (cell.courses.isNotEmpty()) append("，课程 ${cell.courses.joinToString("、") { it.courseName }}")
+            else append("，无课程")
+        }
     }
     val clickableModifier = cell.semesterWeek?.let { week ->
         val cellInteraction = androidx.compose.runtime.remember {

@@ -230,4 +230,97 @@ class ExcelParserTest {
         }
         output.toByteArray()
     }
+
+    @Test fun rejectsUnsafeMarkupAndExtremeNumericExpansionBeforeMaterializing() {
+        val original = XSSFWorkbook().use { wb ->
+            wb.createSheet().createRow(0).createCell(0).setCellValue(123.0)
+            wb.toBytes()
+        }
+        for (value in listOf("1E100000", "1E-100000")) {
+            val bytes = replaceZipEntry(original, "xl/worksheets/sheet1.xml") { it.replace("123.0", value) }
+            org.junit.Assert.assertThrows(MinimalXlsxReader.InvalidXlsxException::class.java) {
+                MinimalXlsxReader.read(bytes.inputStream())
+            }
+        }
+        val dtd = replaceZipEntry(original, "xl/workbook.xml") { it.replace("<workbook ", "<!DOCTYPE workbook><workbook ") }
+        org.junit.Assert.assertThrows(MinimalXlsxReader.InvalidXlsxException::class.java) {
+            MinimalXlsxReader.read(dtd.inputStream())
+        }
+    }
+
+    @Test fun sheetPickerOffersOnlyVisibleWorksheetsAndChecksSelectedName() {
+        for (workbook in listOf<org.apache.poi.ss.usermodel.Workbook>(HSSFWorkbook(), XSSFWorkbook())) {
+            val bytes = workbook.use { book ->
+                book.createSheet("A").createRow(0).createCell(0).setCellValue("说明")
+                book.createSheet("hidden")
+                book.setSheetHidden(1, true)
+                val sheet = book.createSheet("B")
+                writeHeaders(sheet.createRow(0))
+                listOf("X", "物理", "周二", "1", "2", "1-8周").forEachIndexed { i, value ->
+                    (sheet.getRow(1) ?: sheet.createRow(1)).createCell(i).setCellValue(value)
+                }
+                java.io.ByteArrayOutputStream().also(book::write).toByteArray()
+            }
+            assertEquals(listOf("A", "B"), ExcelParser.readSheet(bytes.inputStream(), prompt = true).sheetChoices)
+            assertEquals("物理", ExcelParser.readSheet(bytes.inputStream(), "B").courses.single().courseName)
+            assertTrue(ExcelParser.readSheet(bytes.inputStream(), "missing").courses.isEmpty())
+        }
+    }
+
+    @Test fun nativeMatrixRecognitionAcrossBothReaders() {
+        org.junit.Assume.assumeTrue(java.lang.Boolean.getBoolean("testOfflineGrid"))
+        for (workbook in listOf<org.apache.poi.ss.usermodel.Workbook>(HSSFWorkbook(), XSSFWorkbook())) {
+            val bytes = workbook.use { book ->
+                val sheet = book.createSheet("Grid")
+                val head = sheet.createRow(0)
+                head.createCell(1).setCellValue("星期一")
+                head.createCell(2).setCellValue("周二")
+                val first = sheet.createRow(1)
+                first.createCell(0).setCellValue("第1节")
+                sheet.createRow(2).createCell(0).setCellValue("第2节")
+                first.createCell(1).setCellValue("课程：数学\n任课教师：王老师\n教室：A101\n1-6周(单)")
+                first.createCell(2).setCellValue("周次缺失")
+                sheet.addMergedRegion(org.apache.poi.ss.util.CellRangeAddress(1,2,1,1))
+                java.io.ByteArrayOutputStream().also(book::write).toByteArray()
+            }
+            val result = ExcelParser.parse(bytes.inputStream())
+            assertEquals(result.errors.toString(), 1, result.courses.size)
+            val course = result.courses.single()
+            assertEquals("数学", course.courseName)
+            assertEquals("王老师", course.teacher)
+            assertEquals("A101", course.classroom)
+            assertEquals(listOf(1,3,5), course.weeks)
+            assertEquals(1, course.startPeriod)
+            assertEquals(2, course.endPeriod)
+            assertEquals(listOf("R2C2"), result.sources)
+            assertTrue(result.errors.single().contains("R2C3"))
+        }
+    }
+
+    @Test fun legacyXlsStillRecalculatesStaleFormulaCells() {
+        val bytes = HSSFWorkbook().use { wb ->
+            val sheet = wb.createSheet("手动公式")
+            writeHeaders(sheet.createRow(0))
+            val row = sheet.createRow(1)
+            listOf("C001","示例课","周一","1","2","1-5周").forEachIndexed { i, value ->
+                row.createCell(i).setCellValue(value)
+            }
+            val input = row.createCell(8).apply { setCellValue(1.0) }
+            val end = row.getCell(4).apply { setCellFormula("I2+1") }
+            wb.creationHelper.createFormulaEvaluator().evaluateFormulaCell(end)
+            input.setCellValue(3.0)
+            java.io.ByteArrayOutputStream().also(wb::write).toByteArray()
+        }
+        assertEquals(4, ExcelParser.parse(bytes.inputStream()).courses.single().endPeriod)
+    }
+
+    @Test fun invalidExplicitCellAddressCannotSilentlySlideIntoARequiredColumn() {
+        val original = createSyntheticWorkbook(XSSFWorkbook())
+        val malformed = replaceZipEntry(original, "xl/worksheets/sheet1.xml") {
+            it.replace("r=\"B4\"", "r=\"XFE4\"")
+        }
+        val result = ExcelParser.parse(malformed.inputStream())
+        assertTrue(result.courses.isEmpty())
+        assertTrue(result.errors.isNotEmpty())
+    }
 }

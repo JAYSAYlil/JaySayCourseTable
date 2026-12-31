@@ -136,6 +136,9 @@ internal fun AiExcelConvertScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var errorLocation by remember { mutableStateOf(AiExcelErrorLocation.CONVERT) }
     var job by remember { mutableStateOf<Job?>(null) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { connectionCall?.cancel() }
+    }
     val closeScreen = {
         job?.cancel()
         connectionCall?.cancel()
@@ -152,7 +155,8 @@ internal fun AiExcelConvertScreen(
         if (!configLoaded) return@LaunchedEffect
         val selectedId = providerConfig.selectedId
         val existed = withContext(Dispatchers.IO) { secretStore.has(selectedId) }
-        val saved = withContext(Dispatchers.IO) { secretStore.load(selectedId) }
+        val saved = withContext(Dispatchers.IO) { secretStore.load(selectedId, endpoint) }
+        if (providerConfig.urlFor(selectedId) != endpoint || apiKey.isNotEmpty()) return@LaunchedEffect
         savedKey = saved != null
         saveKeyOptIn = saved != null
         savedKeyInvalid = existed && saved == null
@@ -246,7 +250,7 @@ internal fun AiExcelConvertScreen(
                 if (errorLocation == AiExcelErrorLocation.FILE) errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("ai-excel-error"), style = MaterialTheme.typography.bodySmall) }
             }
             ConversionPanel(stringResource(R.string.ai_excel_section_service)) {
-                val arrowRotation by animateFloatAsState(
+                val arrowRotationState = animateFloatAsState(
                     if (providerMenuExpanded) 180f else 0f, Motion.snappy(), label = "providerArrow"
                 )
                 OutlinedButton(
@@ -256,7 +260,7 @@ internal fun AiExcelConvertScreen(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp)
                 ) {
                     Text(stringResource(R.string.ai_provider_selected, stringResource(selectedProvider.titleRes)), Modifier.weight(1f))
-                    Icon(Icons.Rounded.ExpandMore, contentDescription = null, modifier = Modifier.graphicsLayer { rotationZ = arrowRotation })
+                    Icon(Icons.Rounded.ExpandMore, contentDescription = null, modifier = Modifier.graphicsLayer { rotationZ = arrowRotationState.value })
                 }
                 AnimatedVisibility(
                     visible = providerMenuExpanded,
@@ -275,10 +279,18 @@ internal fun AiExcelConvertScreen(
                                     modifier = Modifier.fillMaxWidth().heightIn(min = AppSizes.control)
                                         .pressScale(interaction, 0.97f).clip(AppShapes.small)
                                         .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
-                                        .selectable(selected, interactionSource = interaction, indication = null, enabled = providerMenuExpanded, role = Role.RadioButton) {
+                                        .selectable(selected, interactionSource = interaction, indication = null, enabled = providerMenuExpanded && !busy && !connectionBusy, role = Role.RadioButton) {
                                             providerMenuExpanded = false
-                                            providerConfig = providerConfig.copy(selectedId = preset.id); configSaved = false
-                                            connectionStatus = null; consent = false; apiKey = ""; savedKey = false; savedKeyInvalid = false
+                                            if (!selected) {
+                                                providerConfig = providerConfig.copy(selectedId = preset.id)
+                                                configSaved = false
+                                                connectionStatus = null
+                                                consent = false
+                                                apiKey = ""
+                                                savedKey = false
+                                                savedKeyInvalid = false
+                                                saveKeyOptIn = false
+                                            }
                                         }.padding(horizontal = 12.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -293,10 +305,14 @@ internal fun AiExcelConvertScreen(
                 val showModel = advanced || customProvider
                 ConversionSection(customProvider) {
                     OutlinedTextField(value = providerConfig.customUrl,
-                        onValueChange = { value -> providerConfig = providerConfig.copy(customUrl = value); configSaved = false; connectionStatus = null; consent = false },
+                        onValueChange = { value -> if (value != providerConfig.customUrl) {
+                            providerConfig = providerConfig.copy(customUrl = value)
+                            apiKey = ""; savedKey = false; savedKeyInvalid = false; saveKeyOptIn = false
+                            configSaved = false; connectionStatus = null; consent = false
+                        } },
                         modifier = Modifier.fillMaxWidth().testTag("ai-excel-endpoint"), label = { Text(stringResource(R.string.ai_excel_endpoint_label)) }, singleLine = true, enabled = customProvider && !busy && !connectionBusy)
                 }
-                OutlinedTextField(value = apiKey, onValueChange = { apiKey = it; savedKeyInvalid = false; connectionStatus = null; configSaved = false },
+                OutlinedTextField(value = apiKey, onValueChange = { apiKey = it; savedKeyInvalid = false; consent = false; connectionStatus = null; configSaved = false },
                     modifier = Modifier.fillMaxWidth().testTag("ai-excel-api-key"), label = { Text(stringResource(R.string.ai_excel_api_key_label)) },
                     visualTransformation = PasswordVisualTransformation(), singleLine = true, enabled = !busy && !connectionBusy)
                 ConversionSection(showModel) {
@@ -322,14 +338,14 @@ internal fun AiExcelConvertScreen(
                 ) {
                     Checkbox(checked = saveKeyOptIn, onCheckedChange = null, enabled = !busy && !connectionBusy)
                     Text(stringResource(R.string.ai_provider_save_key_opt_in), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    if (savedKey) TextButton(
+                    if (savedKey || savedKeyInvalid) TextButton(
                         onClick = {
                             val providerId = selectedProvider.id
                             scope.launch {
                                 errorMessage = null; errorLocation = AiExcelErrorLocation.SERVICE
                                 busy = true
                                 val ok = withContext(Dispatchers.IO) { runCatching { secretStore.delete(providerId) }.isSuccess }
-                                if (ok) { savedKey = false; apiKey = ""; connectionStatus = null; configSaved = false } else errorMessage = context.getString(R.string.ai_provider_store_error)
+                                if (ok) { savedKey = false; savedKeyInvalid = false; saveKeyOptIn = false; apiKey = ""; connectionStatus = null; configSaved = false } else errorMessage = context.getString(R.string.ai_provider_store_error)
                                 busy = false
                             }
                         },
@@ -347,7 +363,17 @@ internal fun AiExcelConvertScreen(
                         scope.launch {
                             errorMessage = null; errorLocation = AiExcelErrorLocation.SERVICE
                             busy = true
-                            val ok = withContext(Dispatchers.IO) { runCatching { check(providerConfigStore.save(cfg)); if (shouldSave && key.isNotBlank()) secretStore.save(providerId, key) }.isSuccess }
+                            val ok = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    if (providerId == AiProviderPresets.CUSTOM_ID && cfg.customUrl.isNotBlank()) {
+                                        val uri = java.net.URI(cfg.customUrl)
+                                        require(uri.scheme == "https" && !uri.host.isNullOrBlank() &&
+                                            uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null)
+                                    }
+                                    check(providerConfigStore.save(cfg))
+                                    if (shouldSave && key.isNotBlank()) secretStore.save(providerId, key, cfg.urlFor(providerId))
+                                }.isSuccess
+                            }
                             if (ok && shouldSave && key.isNotBlank()) { savedKey = true; savedKeyInvalid = false }
                             if (ok) configSaved = true else errorMessage = context.getString(R.string.ai_provider_store_error)
                             busy = false
@@ -356,7 +382,8 @@ internal fun AiExcelConvertScreen(
                     OutlinedButton(onClick = {
                         val call = AiConnectionCall(); connectionCall = call; connectionBusy = true; connectionStatus = null
                         job = scope.launch {
-                            try { withContext(Dispatchers.IO) { AiChatCompletionsClient.testConnection(AiEndpoint(endpoint, model, apiKey), call) }; connectionStatus = R.string.ai_provider_test_success }
+                            val request = AiEndpoint(endpoint, model, apiKey)
+                            try { withContext(Dispatchers.IO) { AiChatCompletionsClient.testConnection(request, call) }; connectionStatus = R.string.ai_provider_test_success }
                             catch (cancelled: CancellationException) { throw cancelled }
                             catch (failure: Exception) { connectionStatus = when ((failure as? AiConnectionException)?.reason) {
                                 AiConnectionFailure.AUTH -> R.string.ai_provider_test_auth
@@ -366,7 +393,7 @@ internal fun AiExcelConvertScreen(
                                 AiConnectionFailure.TIMEOUT -> R.string.ai_provider_test_timeout
                                 AiConnectionFailure.RESPONSE -> R.string.ai_provider_test_response
                                 else -> R.string.ai_provider_test_network
-                            } } finally { connectionBusy = false; connectionCall = null }
+                            } } finally { if (connectionCall === call) { connectionBusy = false; connectionCall = null } }
                         }
                     }, enabled = !busy && !connectionBusy && endpoint.isNotBlank() && model.isNotBlank() && apiKey.isNotBlank(), modifier = Modifier.weight(1f).testTag("ai-provider-test")) {
                         Text(stringResource(if (connectionBusy) R.string.ai_provider_testing else R.string.ai_provider_test))
@@ -383,11 +410,14 @@ internal fun AiExcelConvertScreen(
                 ConsentRow(consent, !busy, { consent = it })
                 Button(onClick = {
                     val selected = extracted ?: return@Button
+                    val request = AiEndpoint(endpoint, model, apiKey)
+                    val call = AiConnectionCall()
+                    connectionCall = call
                     job = scope.launch {
                         busy = true; errorMessage = null; errorLocation = AiExcelErrorLocation.CONVERT; result = null; onResultChanged(null)
                         try {
                             val converted = withContext(Dispatchers.IO) {
-                                val response = AiChatCompletionsClient.complete(AiEndpoint(endpoint, model, apiKey), selected.promptText)
+                                val response = AiChatCompletionsClient.complete(request, selected.promptText, call)
                                 AiScheduleConversion.convert(response, selected)
                             }
                             result = converted
@@ -395,7 +425,7 @@ internal fun AiExcelConvertScreen(
                             if (!savedKey) apiKey = ""
                         } catch (cancelled: CancellationException) { throw cancelled }
                         catch (failure: Exception) { errorMessage = (failure as? AiConversionException)?.message ?: context.getString(R.string.ai_excel_error_conversion) }
-                        finally { busy = false }
+                        finally { if (connectionCall === call) { connectionCall = null; busy = false } }
                     }
                 }, enabled = !busy && !connectionBusy && extracted != null && endpoint.isNotBlank() && model.isNotBlank() && apiKey.isNotBlank() && consent,
                     modifier = Modifier.fillMaxWidth().testTag("ai-excel-convert")) {
@@ -407,7 +437,7 @@ internal fun AiExcelConvertScreen(
                     Text(stringResource(if (busy) R.string.ai_excel_converting else R.string.ai_excel_start))
                 }
                 ConversionSection(busy) {
-                    OutlinedButton(onClick = { job?.cancel(); busy = false }, enabled = busy, modifier = Modifier.fillMaxWidth().testTag("ai-excel-cancel")) { Text(stringResource(R.string.import_cancel)) }
+                    OutlinedButton(onClick = { connectionCall?.cancel(); job?.cancel(); busy = false }, enabled = busy, modifier = Modifier.fillMaxWidth().testTag("ai-excel-cancel")) { Text(stringResource(R.string.import_cancel)) }
                 }
                 if (errorLocation == AiExcelErrorLocation.CONVERT) errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("ai-excel-error"), style = MaterialTheme.typography.bodySmall) }
             }

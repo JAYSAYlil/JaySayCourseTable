@@ -21,8 +21,10 @@ class ImportDraftStore private constructor(private val file: File) {
         val text = JSONObject()
             .put("schemaVersion", 1)
             .put("tables", TableDataJson.toJson(listOf(table)))
+            .put("sources", JSONArray(result.sources))
             .put("warnings", JSONArray(result.errors.take(MAX_WARNINGS)))
             .toString(2)
+        require(text.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "导入草稿过大" }
         AtomicFileStore(file).write(text)
     }
 
@@ -40,7 +42,10 @@ class ImportDraftStore private constructor(private val file: File) {
         require(table.courses.size <= MAX_COURSES) { "导入草稿课程过多" }
         val warningArray = root.optJSONArray("warnings") ?: JSONArray()
         val warnings = (0 until warningArray.length().coerceAtMost(MAX_WARNINGS)).map(warningArray::optString)
-        return ExcelParser.ParseResult(table.courses, warnings)
+        val sources = root.optJSONArray("sources")?.takeIf { it.length() == table.courses.size }
+        return ExcelParser.ParseResult(table.courses, warnings, sources?.let { array ->
+            List(array.length()) { array.optString(it).take(32) }
+        }.orEmpty())
     }
 
     companion object {

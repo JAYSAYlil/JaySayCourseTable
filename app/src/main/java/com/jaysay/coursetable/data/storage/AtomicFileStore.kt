@@ -15,7 +15,7 @@ class AtomicFileStore(private val file: File) {
     private val temporary = File(file.parentFile, "${file.name}.tmp")
     private val backupTemporary = File(file.parentFile, "${file.name}.bak.tmp")
 
-    fun <T> read(parse: (String) -> T): T? {
+    fun <T> read(parse: (String) -> T): T? = synchronized(DataFiles) {
         if (!file.exists() && !backup.exists()) return null
 
         val failures = mutableListOf<Exception>()
@@ -29,7 +29,7 @@ class AtomicFileStore(private val file: File) {
         return recovered.value
     }
 
-    fun write(content: String) {
+    fun write(content: String): Unit = synchronized(DataFiles) {
         file.parentFile?.mkdirs()
         writeSynced(temporary, content)
 
@@ -53,7 +53,7 @@ class AtomicFileStore(private val file: File) {
     }
 
     /** 用一份已经过上层完整校验的数据同时重建主文件与回退副本。 */
-    fun replaceWithValidated(content: String) {
+    fun replaceWithValidated(content: String): Unit = synchronized(DataFiles) {
         file.parentFile?.mkdirs()
         replacePrimary(content)
         // 清理上次写入中断可能残留的备份临时文件，避免一次故障后后续恢复持续失败。

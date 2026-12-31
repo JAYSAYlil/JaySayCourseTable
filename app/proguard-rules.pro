@@ -38,3 +38,7 @@
 -dontwarn org.osgi.framework.BundleContext
 -dontwarn org.osgi.framework.FrameworkUtil
 -dontwarn org.osgi.framework.ServiceReference
+# JNI uses this one stable class/method name.
+-keep class com.jaysay.coursetable.data.parser.OfflineGrid {
+    native <methods>;
+}

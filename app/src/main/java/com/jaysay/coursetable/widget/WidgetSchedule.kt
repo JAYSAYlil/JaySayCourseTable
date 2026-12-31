@@ -4,8 +4,6 @@ import android.content.Context
 import com.jaysay.coursetable.data.model.AcademicCalendarDayStatus
 import com.jaysay.coursetable.data.model.AcademicCalendarStatusResolver
 import com.jaysay.coursetable.data.model.ScheduleDateResolver
-import com.jaysay.coursetable.data.preferences.AppPreferences
-import com.jaysay.coursetable.data.preferences.PreferencesManager
 import com.jaysay.coursetable.data.repository.CourseRepository
 import com.jaysay.coursetable.data.repository.TableData
 import com.jaysay.coursetable.util.TimeUtils
@@ -47,8 +45,7 @@ internal data class WidgetDaySchedule(
 
 internal object WidgetScheduleLoader {
     suspend fun loadActive(context: Context): WidgetActiveTable? {
-        val preferences = runCatching { PreferencesManager(context).load() }.getOrDefault(AppPreferences())
-        val tables = runCatching { CourseRepository(context).loadAllTables() }.getOrNull().orEmpty()
+        val (tables, preferences) = runCatching { CourseRepository(context).loadPair() }.getOrNull() ?: return null
         if (tables.isEmpty()) return null
         val preferredIndex = preferences.activeTableIndex.coerceIn(tables.indices)
         val activeIndex = preferredIndex.takeIf { !tables[it].archived }

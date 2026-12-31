@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -34,8 +35,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringArrayResource
@@ -52,8 +55,7 @@ import com.jaysay.coursetable.ui.theme.AppSizes
 import com.jaysay.coursetable.ui.theme.AppSpacing
 import com.jaysay.coursetable.ui.theme.Motion
 import com.jaysay.coursetable.ui.theme.pressScale
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
 import kotlin.math.abs
 import java.time.LocalDate
 import java.time.YearMonth
@@ -225,36 +227,65 @@ private fun CalendarMonthGrid(
                         contentAlignment = Alignment.Center
                     ) {
                         if (day != null) {
-                            val date = month.atDay(day)
-                            val selected = date == selectedDate
-                            val source = remember { MutableInteractionSource() }
-                            val scheme = MaterialTheme.colorScheme
-                            val fill by animateColorAsState(scheme.primary.copy(alpha = if (selected) 1f else 0f),
-                                Motion.eased(150), label = "dayFill")
-                            val foreground by animateColorAsState(if (selected) scheme.onPrimary else scheme.onSurface,
-                                Motion.eased(150), label = "dayText")
-                            val selectionScale by animateFloatAsState(if (selected) 1f else 0.84f,
-                                Motion.snappy(), label = "dayScale")
-                            Surface(
-                                onClick = { onSelect(date) },
-                                interactionSource = source,
-                                shape = CircleShape,
-                                color = Color.Transparent,
-                                contentColor = foreground,
-                                modifier = Modifier.size(44.dp).testTag("date-picker-day-$date").pressScale(source, 0.90f)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Spacer(Modifier.matchParentSize().graphicsLayer {
-                                        scaleX = selectionScale
-                                        scaleY = selectionScale
-                                    }.background(fill, CircleShape))
-                                    Text(day.toString(), style = MaterialTheme.typography.bodyMedium)
-                                }
-                            }
+                            CalendarDayCell(
+                                day = day,
+                                date = month.atDay(day),
+                                selected = month.atDay(day) == selectedDate,
+                                onSelect = onSelect
+                            )
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CalendarDayCell(
+    day: Int,
+    date: LocalDate,
+    selected: Boolean,
+    onSelect: (LocalDate) -> Unit
+) {
+    val source = remember { MutableInteractionSource() }
+    val scheme = MaterialTheme.colorScheme
+    val progressState = animateFloatAsState(
+        if (selected) 1f else 0f,
+        Motion.snappy(),
+        label = "daySelect"
+    )
+    // 背景与数字共享颜色进度，仅在绘制阶段读取，缩放仍使用独立弹簧。
+    val colorProgress = animateFloatAsState(
+        if (selected) 1f else 0f, Motion.eased(150), label = "dayColor"
+    )
+    Surface(
+        onClick = { onSelect(date) },
+        interactionSource = source,
+        shape = CircleShape,
+        color = Color.Transparent,
+        modifier = Modifier.size(44.dp).testTag("date-picker-day-$date").pressScale(source, 0.90f)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Spacer(
+                Modifier.matchParentSize()
+                    .graphicsLayer {
+                        val scale = 0.84f + 0.16f * progressState.value
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .drawBehind {
+                        val p = colorProgress.value
+                        if (p > 0f) {
+                            drawCircle(color = scheme.primary.copy(alpha = p))
+                        }
+                    }
+            )
+            BasicText(
+                day.toString(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = { lerp(scheme.onSurface, scheme.onPrimary, colorProgress.value) }
+            )
         }
     }
 }
@@ -320,16 +351,13 @@ private fun NumberWheel(
     val initialIndex = values.indexOf(initialValue).coerceAtLeast(0)
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
     val flingBehavior = rememberSnapFlingBehavior(lazyListState = listState)
-    val selectedValue = values.getOrNull(listState.firstVisibleItemIndex) ?: initialValue
     val itemHeightPx = with(LocalDensity.current) { AppSizes.compactControl.roundToPx().toFloat() }
 
+    val report by rememberUpdatedState(onValueChange)
     LaunchedEffect(listState, values) {
-        snapshotFlow { listState.isScrollInProgress }
-            .filter { scrolling -> !scrolling }
-            .distinctUntilChanged()
-            .collect {
-                values.getOrNull(listState.firstVisibleItemIndex)?.let(onValueChange)
-            }
+        snapshotFlow {
+            if (listState.isScrollInProgress) null else values.getOrNull(listState.firstVisibleItemIndex)
+        }.filterNotNull().collect { report(it) }
     }
 
     Box(
@@ -352,16 +380,16 @@ private fun NumberWheel(
                 .fillMaxWidth()
                 .semantics {
                     contentDescription = wheelContentDescription
-                    stateDescription = "%02d  %s".format(selectedValue, suffix)
+                    val current = values.getOrNull(listState.firstVisibleItemIndex) ?: initialValue
+                    stateDescription = "%02d  %s".format(current, suffix)
                 }
         ) {
             itemsIndexed(values, key = { _, value -> value }) { index, value ->
-                val distance by remember(listState, index, itemHeightPx) {
+                val centered by remember(listState, index, itemHeightPx) {
                     derivedStateOf {
-                        abs(index - listState.firstVisibleItemIndex - listState.firstVisibleItemScrollOffset / itemHeightPx)
+                        abs(index - listState.firstVisibleItemIndex - listState.firstVisibleItemScrollOffset / itemHeightPx) < 0.5f
                     }
                 }
-                val centered by remember(listState, index, itemHeightPx) { derivedStateOf { distance < 0.5f } }
                 val foreground by animateColorAsState(if (centered) MaterialTheme.colorScheme.primary else
                     MaterialTheme.colorScheme.onSurfaceVariant, Motion.eased(120), label = "wheelText")
                 Box(
@@ -369,6 +397,7 @@ private fun NumberWheel(
                         .fillMaxWidth()
                         .height(AppSizes.compactControl)
                         .graphicsLayer {
+                            val distance = abs(index - listState.firstVisibleItemIndex - listState.firstVisibleItemScrollOffset / itemHeightPx)
                             val fraction = (distance / 2f).coerceIn(0f, 1f)
                             alpha = 1f - 0.62f * fraction
                             scaleX = 1.04f - 0.14f * fraction

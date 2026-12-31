@@ -33,6 +33,16 @@ class MonthGridNavigationTest {
     @get:Rule
     val composeRule = createComposeRule()
 
+    @Test fun lunarLabelsStayOnTheSameCivilDayAfterZoneChange() {
+        val date = LocalDate.of(2026, 2, 17)
+        val west = java.time.ZoneId.of("America/Los_Angeles")
+        val east = java.time.ZoneId.of("Pacific/Kiritimati")
+        val expected = ChineseCalendarUtils.label(date, west)
+        assertEquals(expected, ChineseCalendarUtils.label(date, east))
+        assertEquals(ChineseCalendarUtils.label(date.plusDays(1), east),
+            ChineseCalendarUtils.label(date.plusDays(1), west))
+    }
+
     @Test
     fun clickingSemesterDayJumpsToThatDayInDayMode() {
         var changedWeek = -1

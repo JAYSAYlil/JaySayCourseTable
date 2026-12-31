@@ -49,4 +49,13 @@ class CourseMergerTest {
         customColor = color,
         notes = notes
     )
+
+    @Test fun mergeOnlyAddsWeeksMissingFromTheWholeSplitSeries() {
+        val old = listOf(course(listOf(1), "first"), course(listOf(2), "second"))
+        val incoming = listOf(course(listOf(1,3)))
+        val updated = CourseMerger.mergeImported(old, incoming).courses
+        assertEquals(listOf(1,2,3), updated.flatMap { it.weeks }.sorted())
+        assertEquals(listOf("first","second"), updated.map { it.notes })
+        assertEquals(updated, CourseMerger.mergeImported(updated, incoming).courses)
+    }
 }

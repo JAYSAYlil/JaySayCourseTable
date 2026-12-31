@@ -46,7 +46,10 @@ data class ImportPreview(val items: List<ImportPreviewItem>) {
  * 索引以“星期 + 节次”为键，再精确检查周次交集，避免大课表做全量两两比较。
  */
 object CourseImportAnalyzer {
-    fun analyze(existing: List<Course>, imported: List<Course>): ImportPreview {
+    fun analyze(existing: List<Course>, imported: List<Course>): ImportPreview =
+        analyze(existing, imported) {}
+
+    fun analyze(existing: List<Course>, imported: List<Course>, checkActive: () -> Unit): ImportPreview {
         val normalized = imported.map { course ->
             course.copy(weeks = course.weeks.filter { it > 0 }.distinct().sorted())
         }
@@ -73,39 +76,38 @@ object CourseImportAnalyzer {
 
         val conflictBuckets = List(normalized.size) { ConflictBucket() }
         val existingBySlot = buildSlotIndex(existing)
+        val oldMasks = IntArray(existing.size) { mask(existing[it]) }
+        val newMasks = IntArray(effective.size) { effective[it]?.let(::mask) ?: 0 }
+        val prior = mutableMapOf<Int, MutableList<Int>>()
 
+        // A pair is encountered exactly once, at its first common period.
+        // Preserve existing-before-imported ordering in the eight visible details.
         effective.forEachIndexed { index, candidate ->
+            checkActive()
             if (candidate == null) return@forEachIndexed
-            candidate.periods().flatMapTo(linkedSetOf()) { period ->
-                existingBySlot[slotKey(candidate.dayOfWeek, period)].orEmpty()
-            }.forEach { existingIndex ->
-                val other = existing[existingIndex]
-                if (other.importIdentityKey == candidate.importIdentityKey) return@forEach
-                buildConflict(candidate, other, ConflictSource.EXISTING)?.let { conflict ->
-                    conflictBuckets[index].add("existing:$existingIndex", conflict)
-                }
-            }
-        }
-
-        val priorImportedBySlot = mutableMapOf<Int, MutableSet<Int>>()
-        effective.forEachIndexed { index, candidate ->
-            if (candidate == null) return@forEachIndexed
-            val possiblePrior = candidate.periods().flatMapTo(linkedSetOf()) { period ->
-                priorImportedBySlot[slotKey(candidate.dayOfWeek, period)].orEmpty()
-            }
-            possiblePrior.forEach { priorIndex ->
-                val other = effective[priorIndex] ?: return@forEach
-                if (other.importIdentityKey == candidate.importIdentityKey) return@forEach
-                buildConflict(candidate, other, ConflictSource.IMPORTED)?.let { currentConflict ->
-                    conflictBuckets[index].add("imported:$priorIndex", currentConflict)
-                    buildConflict(other, candidate, ConflictSource.IMPORTED)?.let { priorConflict ->
-                        conflictBuckets[priorIndex].add("imported:$index", priorConflict)
+            for (period in candidate.periods()) {
+                val key = slotKey(candidate.dayOfWeek, period)
+                for (i in existingBySlot[key].orEmpty()) {
+                    val other = existing[i]
+                    if (matches(candidate, other, period, newMasks[index], oldMasks[i])) {
+                        conflictBuckets[index].record(candidate, other, ConflictSource.EXISTING)
                     }
                 }
             }
-            candidate.periods().forEach { period ->
-                priorImportedBySlot.getOrPut(slotKey(candidate.dayOfWeek, period)) { linkedSetOf() }
-                    .add(index)
+        }
+        effective.forEachIndexed { index, candidate ->
+            checkActive()
+            if (candidate == null) return@forEachIndexed
+            for (period in candidate.periods()) {
+                val indexes = prior.getOrPut(slotKey(candidate.dayOfWeek, period)) { mutableListOf() }
+                for (i in indexes) {
+                    val other = effective[i] ?: continue
+                    if (matches(candidate, other, period, newMasks[index], newMasks[i])) {
+                        conflictBuckets[index].record(candidate, other, ConflictSource.IMPORTED)
+                        conflictBuckets[i].record(other, candidate, ConflictSource.IMPORTED)
+                    }
+                }
+                indexes.add(index)
             }
         }
 
@@ -145,25 +147,46 @@ object CourseImportAnalyzer {
      * 使用星期/节次槽位索引，仅对同槽课程做周次交集检查，避免全表平方级比较。
      */
     fun findConflictsAmong(courses: List<Course>): List<CourseConflict> {
-        val bySlot = buildSlotIndex(courses)
         val result = mutableListOf<CourseConflict>()
-        val seen = mutableSetOf<String>()
-        bySlot.forEach { (_, indexes) ->
+        visitConflicts(courses, {}) { a, b -> result += requireNotNull(buildConflict(a, b, ConflictSource.EXISTING)) }
+        return result
+    }
+
+    fun countConflicts(courses: List<Course>, checkActive: () -> Unit = {}): Int {
+        var count = 0
+        visitConflicts(courses, checkActive) { _, _ -> count++ }
+        return count
+    }
+
+    private inline fun visitConflicts(courses: List<Course>, checkActive: () -> Unit, visit: (Course, Course) -> Unit) {
+        val masks = IntArray(courses.size) { mask(courses[it]) }
+        buildSlotIndex(courses).forEach { (key, indexes) ->
             for (i in indexes.indices) {
+                checkActive()
+                val first = indexes[i]
                 for (j in i + 1 until indexes.size) {
-                    val first = indexes[i]
                     val second = indexes[j]
                     val a = courses[first]
                     val b = courses[second]
-                    if (a.importIdentityKey == b.importIdentityKey) continue
-                    buildConflict(a, b, ConflictSource.EXISTING)?.let { conflict ->
-                        val key = if (first < second) "$first|$second" else "$second|$first"
-                        if (seen.add(key)) result += conflict
-                    }
+                    if (matches(a, b, key % 100, masks[first], masks[second])) visit(a, b)
                 }
             }
         }
+    }
+
+    private fun mask(course: Course): Int {
+        var result = 0
+        for (week in course.weeks) {
+            if (week !in 1..30) return -1
+            result = result or (1 shl (week - 1))
+        }
         return result
+    }
+
+    private fun matches(a: Course, b: Course, period: Int, aMask: Int, bMask: Int): Boolean {
+        if (period != maxOf(a.startPeriod, b.startPeriod) || a.importIdentityKey == b.importIdentityKey) return false
+        if (aMask == -1 || bMask == -1) return a.weeks.any { it in b.weeks }
+        return aMask and bMask != 0
     }
 
     private fun buildSlotIndex(courses: List<Course>): Map<Int, List<Int>> {
@@ -202,14 +225,11 @@ object CourseImportAnalyzer {
     private fun slotKey(dayOfWeek: Int, period: Int): Int = dayOfWeek * 100 + period
 
     private class ConflictBucket {
-        private val keys = linkedSetOf<String>()
-        private val mutableDetails = mutableListOf<CourseConflict>()
-        val count: Int get() = keys.size
-        val details: List<CourseConflict> get() = mutableDetails
+        var count = 0
+        val details = mutableListOf<CourseConflict>()
 
-        fun add(key: String, conflict: CourseConflict) {
-            if (!keys.add(key)) return
-            if (mutableDetails.size < MAX_CONFLICT_DETAILS) mutableDetails += conflict
+        fun record(candidate: Course, other: Course, source: ConflictSource) {
+            if (++count <= MAX_CONFLICT_DETAILS) details += requireNotNull(buildConflict(candidate, other, source))
         }
     }
 

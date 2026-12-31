@@ -32,13 +32,17 @@ class ImportExportCoordinator(
     private val showToast: (String) -> Unit
 ) {
 
-    fun handleFileImport(uri: Uri) {
+    fun handleFileImport(uri: Uri, sheetName: String? = null) {
         // 解析 Excel 放到后台线程，避免大文件阻塞主线程导致卡顿/ANR
         activity.lifecycleScope.launch {
             val result = try {
-                withContext(Dispatchers.IO) { ExcelParser.parse(activity, uri) }
+                withContext(Dispatchers.IO) { ExcelParser.parse(activity, uri, sheetName, prompt = true) }
             } catch (e: Exception) {
                 showToast("导入失败：" + e.message)
+                return@launch
+            }
+            if (result.sheetChoices.isNotEmpty()) {
+                model.pendingSheets = uri to result.sheetChoices
                 return@launch
             }
             if (result.courses.isEmpty()) {
@@ -93,7 +97,7 @@ class ImportExportCoordinator(
                             val count = input.read(buffer)
                             if (count < 0) break
                             output.write(buffer, 0, count)
-                            require(output.size() <= 10 * 1024 * 1024) { "备份文件过大" }
+                            require(output.size() <= EncryptedBackupCodec.MAX_ENVELOPE_BYTES) { "备份文件过大" }
                         }
                         val text = output.toString(Charsets.UTF_8.name())
                         if (EncryptedBackupCodec.isEncrypted(text)) {

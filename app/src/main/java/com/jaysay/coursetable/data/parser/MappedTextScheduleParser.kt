@@ -22,10 +22,13 @@ data class TextColumnMapping(
 object MappedTextScheduleParser {
     fun parse(text: String, mapping: TextColumnMapping, totalWeeks: Int): TextScheduleParser.ParseResult {
         require(totalWeeks in 1..30) { "学期周数无效" }
-        require(mapping.requiredColumnCount in 1..50) { "列映射无效" }
+        if (listOfNotNull(mapping.courseName, mapping.dayOfWeek, mapping.periods, mapping.weeks,
+                mapping.teacher, mapping.classroom).any { it !in 0..49 }) {
+            return TextScheduleParser.ParseResult(emptyList(), listOf("列映射无效"))
+        }
         val courses = mutableListOf<Course>()
         val errors = mutableListOf<String>()
-        text.lineSequence().map(String::trim).filter(String::isNotEmpty).take(5_001).forEachIndexed { index, line ->
+        text.lineSequence().filter(String::isNotBlank).take(5_001).forEachIndexed { index, line ->
             if (index >= 5_000) {
                 errors += "内容超过 5000 行，后续已忽略"
                 return@forEachIndexed
@@ -36,7 +39,7 @@ object MappedTextScheduleParser {
                 return@forEachIndexed
             }
             val name = columns[mapping.courseName].trim()
-            val day = parseDay(columns[mapping.dayOfWeek])
+            val day = TimeUtils.parseDayOfWeekOrNull(columns[mapping.dayOfWeek])
             val periodRange = parsePeriods(columns[mapping.periods])
             val weeks = TimeUtils.parseWeeks(columns[mapping.weeks]).filter { it in 1..totalWeeks }
             if (name.isBlank() || day == null || periodRange == null || weeks.isEmpty()) {
@@ -74,15 +77,11 @@ object MappedTextScheduleParser {
         else -> line.split(',')
     }
 
-    private fun parseDay(value: String): Int? {
-        val compact = value.trim().replace("星期", "周")
-        val names = mapOf("一" to 1, "二" to 2, "三" to 3, "四" to 4, "五" to 5, "六" to 6, "日" to 7, "天" to 7)
-        names.entries.firstOrNull { compact.contains(it.key) }?.let { return it.value }
-        return compact.filter(Char::isDigit).toIntOrNull()?.takeIf { it in 1..7 }
-    }
+    private val DIGITS_PATTERN = Regex("\\d+")
 
     private fun parsePeriods(value: String): IntRange? {
-        val numbers = Regex("\\d+").findAll(value).map { it.value.toInt() }.toList()
+        val numbers = DIGITS_PATTERN.findAll(value).take(3).map { it.value.toIntOrNull() }.toList()
+        if (numbers.size !in 1..2 || numbers.any { it == null }) return null
         val start = numbers.getOrNull(0) ?: return null
         val end = numbers.getOrNull(1) ?: start
         return if (start in 1..30 && end in start..30) start..end else null

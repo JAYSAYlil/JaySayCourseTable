@@ -12,6 +12,15 @@ import java.io.PushbackInputStream
 import java.util.zip.ZipException
 import org.xml.sax.SAXException
 
+internal class ChooseSheet(val names: List<String>) : Exception()
+internal class SheetSelection(private val name: String? = null, private val prompt: Boolean = false) {
+    fun index(names: List<String>): Int {
+        if (name != null) return names.indexOf(name).also { require(it >= 0) { "找不到所选工作表" } }
+        if (prompt && names.size > 1) throw ChooseSheet(names)
+        return 0
+    }
+}
+
 object ExcelParser {
     private val requiredColumns = listOf("课程号", "课程名", "上课星期", "开始节次", "结束节次", "上课周次")
     private val headerAliases = mapOf(
@@ -27,15 +36,17 @@ object ExcelParser {
 
     data class ParseResult(
         val courses: List<Course>,
-        val errors: List<String>
+        val errors: List<String>,
+        val sources: List<String> = emptyList(),
+        val sheetChoices: List<String> = emptyList()
     )
 
-    fun parse(context: Context, uri: Uri): ParseResult {
+    fun parse(context: Context, uri: Uri, sheetName: String? = null, prompt: Boolean = false): ParseResult {
         return try {
             val stream = context.contentResolver.openInputStream(uri)
                 ?: return ParseResult(emptyList(), listOf("无法打开文件，请重新选择或检查文件权限"))
             // 与备份导入对齐设置大小护栏，避免超大文件导致 OOM。
-            BoundedInputStream(stream, MAX_FILE_BYTES).use(::parseInternal)
+            BoundedInputStream(stream, MAX_FILE_BYTES).use { parseInternal(it, SheetSelection(sheetName, prompt)) }
         } catch (error: SecurityException) {
             ParseResult(emptyList(), listOf("无法读取文件，请重新授予文件访问权限"))
         } catch (error: Exception) {
@@ -44,11 +55,13 @@ object ExcelParser {
     }
 
     /** 独立于 Android Uri 的入口，便于自动化测试真实 Excel。 */
-    fun parse(inputStream: InputStream): ParseResult {
-        return parseInternal(inputStream)
+    fun parse(inputStream: InputStream): ParseResult = readSheet(inputStream)
+
+    internal fun readSheet(inputStream: InputStream, sheetName: String? = null, prompt: Boolean = false): ParseResult {
+        return parseInternal(BoundedInputStream(inputStream, MAX_FILE_BYTES), SheetSelection(sheetName, prompt))
     }
 
-    private fun parseInternal(input: InputStream): ParseResult {
+    private fun parseInternal(input: InputStream, select: SheetSelection): ParseResult {
         return try {
             val pushback = PushbackInputStream(input, 8)
             val header = ByteArray(8)
@@ -69,11 +82,13 @@ object ExcelParser {
             parseGrid(
                 if (isOle2) {
                     // 学校教务系统常导出旧版 .xls：命中 OLE2 魔数后交给 POI-core 读取。
-                    LegacyXlsReader.read(pushback)
+                    LegacyXlsReader.read(pushback, select = select)
                 } else {
-                    MinimalXlsxReader.read(pushback)
+                    MinimalXlsxReader.read(pushback, GridBudget(), select)
                 }
             )
+        } catch (choice: ChooseSheet) {
+            ParseResult(emptyList(), emptyList(), sheetChoices = choice.names)
         } catch (error: BoundedInputStream.FileTooLargeException) {
             ParseResult(emptyList(), listOf("文件超过 $MAX_FILE_MB MB，未读取"))
         } catch (error: MinimalXlsxReader.InvalidXlsxException) {
@@ -102,7 +117,7 @@ object ExcelParser {
 
     private fun parseGrid(grid: MinimalXlsxReader.SheetGrid): ParseResult {
         val header = findHeader(grid)
-            ?: return ParseResult(emptyList(), listOf("前 10 行中未找到课表表头"))
+            ?: return OfflineGrid.detect(grid) ?: ParseResult(emptyList(), listOf("前 10 行中未找到课表表头"))
         val missing = requiredColumns.filterNot(header.columns::containsKey)
         if (missing.isNotEmpty()) {
             return ParseResult(emptyList(), missing.map { "缺少必要列：$it" })
@@ -206,7 +221,7 @@ object ExcelParser {
             courseName = courseName,
             classNumber = value("课序号"),
             department = value("开课单位"),
-            credits = value("学分").toFloatOrNull() ?: 0f,
+            credits = value("学分").toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f,
             weeks = weeks,
             dayOfWeek = day,
             startPeriod = start,
@@ -220,8 +235,10 @@ object ExcelParser {
         )
     }
 
+    private val WHITESPACE_PATTERN = Regex("\\s+")
+
     private fun canonicalHeader(value: String): String {
-        val normalized = value.replace("\uFEFF", "").replace(Regex("\\s+"), "").trim()
+        val normalized = value.replace("\uFEFF", "").replace(WHITESPACE_PATTERN, "").trim()
         return headerAliases[normalized] ?: normalized
     }
 

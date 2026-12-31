@@ -69,4 +69,20 @@ class TimeUtilsTest {
         assertEquals("8/20", TimeUtils.refDate(1, 4, "2026-08-20", Locale.US))
         assertEquals("8/21", TimeUtils.refDate(1, 5, "2026-08-20", Locale.US))
     }
+
+    @Test
+    fun semesterStartCacheAndRefDateFastPathStayConsistent() {
+        val valid = "2026-09-03"
+        val expected = LocalDate.parse("2026-08-31")
+        repeat(3) { assertEquals(expected, TimeUtils.semesterWeekStartOrNull(valid)) }
+        repeat(3) { assertNull(TimeUtils.semesterWeekStartOrNull("bad-date-value")) }
+
+        assertEquals("9/3", TimeUtils.refDate(1, 4, valid, Locale.CHINA))
+        assertEquals("9/3", TimeUtils.refDate(1, 4, valid, Locale.US))
+        val arabicLocale = Locale.forLanguageTag("ar-EG-u-nu-arab")
+        assertEquals(
+            LocalDate.of(2026, 9, 3).format(java.time.format.DateTimeFormatter.ofPattern("M/d", arabicLocale)),
+            TimeUtils.refDate(1, 4, valid, arabicLocale)
+        )
+    }
 }

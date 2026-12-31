@@ -1,5 +1,6 @@
 package com.jaysay.coursetable.data.model
 
+import androidx.compose.runtime.Immutable
 import com.jaysay.coursetable.data.preferences.PeriodTime
 import com.jaysay.coursetable.util.TimeUtils
 import java.time.LocalDate
@@ -13,6 +14,7 @@ enum class AgendaSection(val label: String) {
 }
 
 /** 一门课在某个具体日期的一次上课实例。时间不合法时仍保留实例，方便用户发现设置问题。 */
+@Immutable
 data class AgendaCourseInstance(
     val date: LocalDate,
     val week: Int,
@@ -24,6 +26,7 @@ data class AgendaCourseInstance(
 )
 
 /** 同一天的日程；无课日期不会生成此模型。 */
+@Immutable
 data class AgendaDateGroup(
     val section: AgendaSection,
     val date: LocalDate,
@@ -54,29 +57,37 @@ object AgendaListCalculator {
     ): List<AgendaDateGroup> {
         if (totalWeeks <= 0) return emptyList()
         val start = TimeUtils.semesterWeekStartOrNull(semesterStart) ?: return emptyList()
-        val visibleCourseKeys = CourseSearch.filter(
-            courses + exceptions.mapNotNull(ScheduleDateException::makeupCourse), searchQuery
-        ).map(Course::uniqueKey).toSet()
-        val lastRegularDate = start.plusDays(totalWeeks * 7L - 1L)
-        val lastExceptionDate = exceptions.mapNotNull { runCatching { LocalDate.parse(it.date) }.getOrNull() }.maxOrNull()
-        val end = maxOf(lastRegularDate, lastExceptionDate ?: lastRegularDate)
-        if (end < fromDate) return emptyList()
-
-        val resolver = ScheduleDateResolver.prepare(courses, semesterStart, totalWeeks, excludedWeeks, exceptions)
+        val dates = ScheduleDateResolver.candidateDates(start, totalWeeks, exceptions)
+        val filtered = CourseSearch.filter(courses, searchQuery)
+        val events = if (searchQuery.isBlank()) exceptions else exceptions.filter { item ->
+            item.makeupCourse?.let { CourseSearch.matches(it, searchQuery) } != false
+        }
+        val resolver = ScheduleDateResolver.prepare(filtered, semesterStart, totalWeeks, excludedWeeks, events)
         val endOfCurrentWeek = fromDate.plusDays((7 - fromDate.dayOfWeek.value).toLong())
         // Dates are already ordered. Sort each day instead of materializing, sorting,
         // then grouping the entire semester's instances a second time.
         return buildList {
-            var date = fromDate
-            while (date <= end) {
+            for (date in dates) {
+                if (date < fromDate) continue
                 val dayCourses = resolver.coursesOn(date).asSequence()
-                    .filter { it.course.uniqueKey in visibleCourseKeys }
                     .map { instanceFor(it.course, it.week, date, periods) }
                     .sortedWith(dayOrder).toList()
                 if (dayCourses.isNotEmpty()) add(AgendaDateGroup(
                     sectionFor(date, fromDate, endOfCurrentWeek), date, dayCourses.first().week, dayCourses
                 ))
-                date = date.plusDays(1)
+            }
+        }
+    }
+
+    /** 在已算好的整学期日程分组上执行纯内存搜索过滤，避免输入搜索词时重跑整学期日期解析。 */
+    fun filterGroups(groups: List<AgendaDateGroup>, searchQuery: String): List<AgendaDateGroup> {
+        if (searchQuery.isBlank()) return groups
+        return buildList {
+            for (group in groups) {
+                val matched = group.courses.filter { CourseSearch.matches(it.course, searchQuery) }
+                if (matched.isNotEmpty()) {
+                    add(group.copy(courses = matched))
+                }
             }
         }
     }

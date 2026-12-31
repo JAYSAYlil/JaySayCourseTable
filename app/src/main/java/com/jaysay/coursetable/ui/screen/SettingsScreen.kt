@@ -32,6 +32,9 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,9 +53,10 @@ import androidx.compose.ui.unit.dp
 import com.jaysay.coursetable.R
 import com.jaysay.coursetable.data.model.CourseImportAnalyzer
 import com.jaysay.coursetable.data.preferences.*
+import com.jaysay.coursetable.data.reminder.CourseInstance
 import com.jaysay.coursetable.data.reminder.ReminderBlocker
 import com.jaysay.coursetable.data.reminder.ReminderCalculator
-import com.jaysay.coursetable.data.reminder.ReminderPolicy
+import com.jaysay.coursetable.util.rememberSharedToday
 import com.jaysay.coursetable.data.repository.TableData
 import com.jaysay.coursetable.ui.components.AppTopBar
 import com.jaysay.coursetable.ui.components.AppDatePickerSheet
@@ -63,6 +67,8 @@ import com.jaysay.coursetable.util.TimeUtils
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+
+private val REMINDER_PREVIEW_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 
 /** 卡片内的一个可搜索单元：keywords 参与不区分大小写匹配，content 为条目内容。 */
 internal class SettingsItem(
@@ -235,53 +241,12 @@ fun SettingsScreen(
                             ThemeAccent.entries.chunked(4).forEach { accents ->
                                 Row(Modifier.fillMaxWidth()) {
                                     accents.forEach { accent ->
-                                        val swatch = accentPalette(accent).lightPrimary
-                                        val selected = preferences.themeAccent == accent
-                                        val label = stringResource(accentLabelRes(accent))
-                                        val interaction = remember { MutableInteractionSource() }
-                                        val ring by animateColorAsState(
-                                            if (selected) MaterialTheme.colorScheme.onSurface
-                                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                                            Motion.eased(150), label = "accentRing"
+                                        ThemeAccentSwatch(
+                                            accent = accent,
+                                            selected = preferences.themeAccent == accent,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { save(preferences.copy(themeAccent = accent)) }
                                         )
-                                        val checkScale by animateFloatAsState(
-                                            if (selected) 1f else 0f, Motion.snappy(), label = "accentCheckScale"
-                                        )
-                                        val checkAlpha by animateFloatAsState(
-                                            if (selected) 1f else 0f, Motion.eased(150), label = "accentCheckAlpha"
-                                        )
-                                        Box(
-                                            modifier = Modifier.weight(1f).height(AppSizes.control)
-                                                .pressScale(interaction, 0.90f)
-                                                .clickable(interactionSource = interaction, indication = null) {
-                                                    save(preferences.copy(themeAccent = accent))
-                                                }
-                                                .testTag("theme-accent-" + accent.name)
-                                                .semantics { contentDescription = label },
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Box(
-                                                modifier = Modifier.size(36.dp)
-                                                    .background(swatch, CircleShape)
-                                                    .border(
-                                                        width = if (selected) 2.5.dp else 1.dp,
-                                                        color = ring,
-                                                        shape = CircleShape
-                                                    ),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    Icons.Rounded.Check,
-                                                    contentDescription = null,
-                                                    tint = if (swatch.luminance() > 0.5f) Color(0xFF171A19) else Color.White,
-                                                    modifier = Modifier.size(20.dp).graphicsLayer {
-                                                        scaleX = checkScale.coerceAtLeast(0f)
-                                                        scaleY = scaleX
-                                                        alpha = checkAlpha
-                                                    }
-                                                )
-                                            }
-                                        }
                                     }
                                 }
                             }
@@ -567,49 +532,12 @@ fun SettingsScreen(
                 SettingsItem(
                     keywords = listOf(stringResource(R.string.settings_next_reminder))
                 ) {
-                    var visiblePauseStatus by remember(reminderPauseStatus) { mutableStateOf(reminderPauseStatus) }
-                    val nextReminder = remember(table, preferences) {
-                        if (!preferences.reminderEnabled) null else {
-                            val now = LocalDateTime.now()
-                            ReminderCalculator.upcomingInstances(
-                                courses = table.courses,
-                                semesterStart = table.semesterStart,
-                                totalWeeks = table.totalWeeks,
-                                periods = table.periods,
-                                fromDate = LocalDate.now(),
-                                days = 31,
-                                excludedWeeks = table.excludedWeeks.toSet(),
-                                exceptions = table.dateExceptions
-                            ).asSequence().filter { ReminderPolicy.isEnabled(it.course, preferences) }
-                                .map { it to ReminderCalculator.reminderAt(it, ReminderPolicy.advanceMinutes(it.course, preferences)) }
-                                .firstOrNull { (_, time) -> time.isAfter(now) }
-                        }
-                    }
-                    Column(Modifier.fillMaxWidth().padding(horizontal = AppSpacing.cardInner, vertical = 14.dp)) {
-                        Text(stringResource(R.string.settings_next_reminder), style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            nextReminder?.let { (instance, time) ->
-                                "${instance.course.courseName} · ${time.format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))}"
-                            } ?: if (preferences.reminderEnabled) stringResource(R.string.settings_no_upcoming_reminder) else stringResource(R.string.settings_reminder_disabled),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (visiblePauseStatus != null) {
-                            Text(
-                                visiblePauseStatus.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                            TextButton(
-                                onClick = {
-                                    onClearReminderPause()
-                                    visiblePauseStatus = null
-                                }
-                            ) {
-                                Text(stringResource(R.string.settings_resume_reminder))
-                            }
-                        }
-                    }
+                    NextReminderRow(
+                        table = table,
+                        preferences = preferences,
+                        reminderPauseStatus = reminderPauseStatus,
+                        onClearReminderPause = onClearReminderPause
+                    )
                 },
                 if (preferences.reminderEnabled || widgetPresent) {
                     SettingsItem(
@@ -730,208 +658,12 @@ fun SettingsScreen(
                         stringResource(R.string.settings_period_time_exceeds)
                     )
                 ) {
-                    // 节次时间默认折叠为一行摘要（共 N 节 · 首末时间），搜索命中时自动展开，
-                    // 保证结果与时间选择器可以直接触达；展开状态在配置变更间保留。
-                    var periodsExpanded by rememberSaveable { mutableStateOf(false) }
-                    val periodsVisible = periodsExpanded || isSearching
-                    val arrowRotation by animateFloatAsState(
-                        if (periodsVisible) 180f else 0f, Motion.snappy(), label = "periodArrow"
+                    PeriodTimesSettingItem(
+                        table = table,
+                        isSearching = isSearching,
+                        readOnlyMessage = readOnlyMessage,
+                        onSaveTable = { saveTable(it) }
                     )
-                    val periodCount = table.periods.size
-                    val firstPeriod = table.periods.firstOrNull()
-                    val lastPeriod = table.periods.lastOrNull()
-                    val headerInteraction = remember { MutableInteractionSource() }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().testTag("period-times-header")
-                            .pressScale(headerInteraction)
-                            .clickable(
-                                interactionSource = headerInteraction,
-                                indication = null
-                            ) { periodsExpanded = !periodsExpanded }
-                            .padding(horizontal = AppSpacing.cardInner, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Rounded.Schedule, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(stringResource(R.string.settings_section_periods), style = MaterialTheme.typography.bodyLarge)
-                            if (!periodsVisible) {
-                                Text(
-                                    stringResource(
-                                        R.string.settings_periods_summary,
-                                        periodCount,
-                                        firstPeriod?.start.orEmpty(),
-                                        lastPeriod?.end.orEmpty()
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Icon(
-                            Icons.Rounded.ExpandMore,
-                            stringResource(if (periodsVisible) R.string.settings_periods_hide else R.string.settings_periods_show),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                            modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = arrowRotation }
-                        )
-                    }
-                    ExpandableContent(visible = periodsVisible) {
-                        Column {
-                            table.periods.forEachIndexed { idx, period ->
-                                key(idx) {
-                                var showStartPicker by remember { mutableStateOf(false) }
-                                var showEndPicker by remember { mutableStateOf(false) }
-
-                                // 解析当前时间
-                                val startParts = period.start.split(":")
-                                val startH = startParts.getOrNull(0)?.toIntOrNull() ?: 8
-                                val startM = startParts.getOrNull(1)?.toIntOrNull() ?: 0
-                                val endParts = period.end.split(":")
-                                val endH = endParts.getOrNull(0)?.toIntOrNull() ?: 8
-                                val endM = endParts.getOrNull(1)?.toIntOrNull() ?: 45
-                                val startInteraction = remember { MutableInteractionSource() }
-                                val endInteraction = remember { MutableInteractionSource() }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth()
-                                        .padding(start = AppSpacing.cardInner, end = 8.dp, top = 4.dp, bottom = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        stringResource(R.string.settings_period_index, idx + 1),
-                                        style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(44.dp), fontWeight = FontWeight.Medium
-                                    )
-
-                                    // 开始时间
-                                    Box(
-                                        modifier = Modifier
-                                            .pressScale(startInteraction, 0.95f)
-                                            .clip(AppShapes.small)
-                                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                                            .clickable(
-                                                interactionSource = startInteraction,
-                                                indication = null,
-                                                enabled = readOnlyMessage == null
-                                            ) { showStartPicker = true }
-                                            .heightIn(min = AppSizes.compactControl)
-                                            .padding(horizontal = AppSpacing.md, vertical = 10.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(period.start, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                    }
-
-                                    Text(" ～ ", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-
-                                    // 结束时间
-                                    Box(
-                                        modifier = Modifier
-                                            .pressScale(endInteraction, 0.95f)
-                                            .clip(AppShapes.small)
-                                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                                            .clickable(
-                                                interactionSource = endInteraction,
-                                                indication = null,
-                                                enabled = readOnlyMessage == null
-                                            ) { showEndPicker = true }
-                                            .heightIn(min = AppSizes.compactControl)
-                                            .padding(horizontal = AppSpacing.md, vertical = 10.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(period.end, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                    }
-
-                                    Spacer(Modifier.weight(1f))
-                                    if (periodCount > 1) {
-                                        IconButton(modifier = Modifier.size(36.dp), enabled = readOnlyMessage == null, onClick = {
-                                            val np = table.periods.toMutableList()
-                                            np.removeAt(idx)
-                                            saveTable(table.copy(periods = np))
-                                        }) {
-                                            Icon(Icons.Rounded.RemoveCircleOutline, stringResource(R.string.settings_delete), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                }
-
-                                // 弹窗用LaunchedEffect防重复弹出
-                                if (showStartPicker) {
-                                    AppTimePickerSheet(
-                                        onDismiss = { showStartPicker = false },
-                                        onConfirm = { hour, minute ->
-                                            val newTime = "%02d:%02d".format(hour, minute)
-                                            val np = table.periods.toMutableList()
-                                            np[idx] = PeriodTime(newTime, period.end)
-                                            saveTable(table.copy(periods = np))
-                                        },
-                                        initialHour = startH,
-                                        initialMinute = startM,
-                                        title = stringResource(R.string.settings_time_picker_title),
-                                        confirmLabel = stringResource(R.string.settings_confirm),
-                                        cancelLabel = stringResource(R.string.settings_cancel)
-                                    )
-                                }
-                                if (showEndPicker) {
-                                    AppTimePickerSheet(
-                                        onDismiss = { showEndPicker = false },
-                                        onConfirm = { hour, minute ->
-                                            val newTime = "%02d:%02d".format(hour, minute)
-                                            val np = table.periods.toMutableList()
-                                            np[idx] = PeriodTime(period.start, newTime)
-                                            saveTable(table.copy(periods = np))
-                                        },
-                                        initialHour = endH,
-                                        initialMinute = endM,
-                                        title = stringResource(R.string.settings_time_picker_title),
-                                        confirmLabel = stringResource(R.string.settings_confirm),
-                                        cancelLabel = stringResource(R.string.settings_cancel)
-                                    )
-                                }
-                                } // end key(idx)
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.cardInner, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                OutlinedButton(enabled = readOnlyMessage == null, onClick = {
-                                    val last = table.periods.lastOrNull()
-                                    val startMinute = if (last != null) {
-                                        val p = last.end.split(":")
-                                        val h = p.getOrNull(0)?.toIntOrNull() ?: 22
-                                        val m = p.getOrNull(1)?.toIntOrNull() ?: 0
-                                        h * 60 + m + 10
-                                    } else 8 * 60
-                                    val endMinute = startMinute + 45
-                                    if (endMinute > 23 * 60 + 59) {
-                                        // 避免跨天回绕出 00:xx 的错误时间
-                                        Toast.makeText(context, context.getString(R.string.settings_period_time_exceeds), Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        val ns = "%02d:%02d".format(startMinute / 60, startMinute % 60)
-                                        val ne = "%02d:%02d".format(endMinute / 60, endMinute % 60)
-                                        val np = table.periods.toMutableList()
-                                        np.add(PeriodTime(ns, ne))
-                                        saveTable(table.copy(periods = np))
-                                    }
-                                }, modifier = Modifier.weight(1f).height(AppSizes.compactControl),
-                                    contentPadding = PaddingValues(horizontal = 6.dp)) {
-                                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(stringResource(R.string.settings_add_period), style = MaterialTheme.typography.labelLarge)
-                                }
-
-                                OutlinedButton(
-                                    enabled = readOnlyMessage == null,
-                                    onClick = { saveTable(table.copy(periods = TableData.defaultPeriods())) },
-                                    modifier = Modifier.weight(1f).height(AppSizes.compactControl),
-                                    contentPadding = PaddingValues(horizontal = 6.dp),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
-                                    Icon(Icons.Rounded.Restore, null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(stringResource(R.string.settings_restore_default), style = MaterialTheme.typography.labelLarge)
-                                }
-                            }
-                        }
-                    }
                 },
             )
 
@@ -1073,8 +805,12 @@ fun SettingsScreen(
                     )
                 ) {
                     val courseCount = table.courses.size
-                    val conflictCount = remember(table.courses) {
-                        CourseImportAnalyzer.findConflictsAmong(table.courses).size
+                    val conflictCount = key(table.courses) {
+                        produceState(-1) {
+                            value = withContext(Dispatchers.Default) {
+                                CourseImportAnalyzer.countConflicts(table.courses) { ensureActive() }
+                            }
+                        }.value
                     }
                     val stats = listOf(
                         stringResource(R.string.settings_diag_table_count) to "$tablesCount",
@@ -1082,7 +818,7 @@ fun SettingsScreen(
                         stringResource(R.string.settings_diag_period_count) to "${table.periods.size}",
                         stringResource(R.string.settings_diag_total_weeks) to "${table.totalWeeks}",
                         stringResource(R.string.settings_excluded_weeks) to "${table.excludedWeeks.size}",
-                        stringResource(R.string.settings_diag_conflicts) to if (conflictCount > 0) stringResource(R.string.settings_diag_conflicts_value, conflictCount) else stringResource(R.string.settings_none)
+                        stringResource(R.string.settings_diag_conflicts) to if (conflictCount < 0) stringResource(R.string.conflict_calculating) else if (conflictCount > 0) stringResource(R.string.settings_diag_conflicts_value, conflictCount) else stringResource(R.string.settings_none)
                     )
                     Column {
                         stats.forEachIndexed { index, (label, value) ->
@@ -1269,5 +1005,311 @@ private fun SettingsSearchEmptyState(onClear: () -> Unit) {
         )
         Spacer(Modifier.height(8.dp))
         TextButton(onClick = onClear) { Text(stringResource(R.string.settings_search_clear)) }
+    }
+}
+
+@Composable
+private fun ThemeAccentSwatch(
+    accent: ThemeAccent,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val swatch = accentPalette(accent).lightPrimary
+    val label = stringResource(accentLabelRes(accent))
+    val interaction = remember { MutableInteractionSource() }
+    val ring by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.onSurface
+        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+        Motion.eased(150), label = "accentRing"
+    )
+    val checkScaleState = animateFloatAsState(
+        if (selected) 1f else 0f, Motion.snappy(), label = "accentCheckScale"
+    )
+    val checkAlphaState = animateFloatAsState(
+        if (selected) 1f else 0f, Motion.eased(150), label = "accentCheckAlpha"
+    )
+    Box(
+        modifier = modifier.height(AppSizes.control)
+            .pressScale(interaction, 0.90f)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .testTag("theme-accent-" + accent.name)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier.size(36.dp)
+                .background(swatch, CircleShape)
+                .border(
+                    width = if (selected) 2.5.dp else 1.dp,
+                    color = ring,
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.Rounded.Check,
+                contentDescription = null,
+                tint = if (swatch.luminance() > 0.5f) Color(0xFF171A19) else Color.White,
+                modifier = Modifier.size(20.dp).graphicsLayer {
+                    scaleX = checkScaleState.value.coerceAtLeast(0f)
+                    scaleY = scaleX
+                    alpha = checkAlphaState.value
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun NextReminderRow(
+    table: TableData,
+    preferences: AppPreferences,
+    reminderPauseStatus: String?,
+    onClearReminderPause: () -> Unit
+) {
+    var visiblePauseStatus by remember(reminderPauseStatus) { mutableStateOf(reminderPauseStatus) }
+    val today = rememberSharedToday().value
+    val minute = rememberSharedCurrentMinute().value
+    val nextReminder by produceState<Pair<CourseInstance, LocalDateTime>?>(
+        initialValue = null, table, preferences, today, minute
+    ) {
+        value = if (!preferences.reminderEnabled) null else {
+            withContext(Dispatchers.Default) {
+                val now = today.atStartOfDay().plusMinutes(minute.toLong())
+                val upcoming = ReminderCalculator.upcomingInstances(
+                    courses = table.courses,
+                    semesterStart = table.semesterStart,
+                    totalWeeks = table.totalWeeks,
+                    periods = table.periods,
+                    fromDate = today,
+                    days = 31,
+                    excludedWeeks = table.excludedWeeks.toSet(),
+                    exceptions = table.dateExceptions
+                )
+                ReminderCalculator.nextReminder(upcoming, preferences, now)
+            }
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = AppSpacing.cardInner, vertical = 14.dp)) {
+        Text(stringResource(R.string.settings_next_reminder), style = MaterialTheme.typography.bodyLarge)
+        Text(
+            nextReminder?.let { (instance, time) ->
+                "${instance.course.courseName} · ${time.format(REMINDER_PREVIEW_FORMATTER)}"
+            } ?: if (preferences.reminderEnabled) stringResource(R.string.settings_no_upcoming_reminder) else stringResource(R.string.settings_reminder_disabled),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (visiblePauseStatus != null) {
+            Text(
+                visiblePauseStatus.orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+            TextButton(
+                onClick = {
+                    onClearReminderPause()
+                    visiblePauseStatus = null
+                }
+            ) {
+                Text(stringResource(R.string.settings_resume_reminder))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PeriodTimesSettingItem(
+    table: TableData,
+    isSearching: Boolean,
+    readOnlyMessage: String?,
+    onSaveTable: (TableData) -> Unit
+) {
+    val context = LocalContext.current
+    var periodsExpanded by rememberSaveable { mutableStateOf(false) }
+    val periodsVisible = periodsExpanded || isSearching
+    val arrowRotationState = animateFloatAsState(
+        if (periodsVisible) 180f else 0f, Motion.snappy(), label = "periodArrow"
+    )
+    val periodCount = table.periods.size
+    val firstPeriod = table.periods.firstOrNull()
+    val lastPeriod = table.periods.lastOrNull()
+    val headerInteraction = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier.fillMaxWidth().testTag("period-times-header")
+            .pressScale(headerInteraction)
+            .clickable(
+                interactionSource = headerInteraction,
+                indication = null
+            ) { periodsExpanded = !periodsExpanded }
+            .padding(horizontal = AppSpacing.cardInner, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Rounded.Schedule, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.settings_section_periods), style = MaterialTheme.typography.bodyLarge)
+            if (!periodsVisible) {
+                Text(
+                    stringResource(
+                        R.string.settings_periods_summary,
+                        periodCount,
+                        firstPeriod?.start.orEmpty(),
+                        lastPeriod?.end.orEmpty()
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Icon(
+            Icons.Rounded.ExpandMore,
+            stringResource(if (periodsVisible) R.string.settings_periods_hide else R.string.settings_periods_show),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+            modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = arrowRotationState.value }
+        )
+    }
+    ExpandableContent(visible = periodsVisible) {
+        Column {
+            table.periods.forEachIndexed { idx, period ->
+                key(idx) {
+                    var showStartPicker by remember { mutableStateOf(false) }
+                    var showEndPicker by remember { mutableStateOf(false) }
+                    val startParts = period.start.split(":")
+                    val startH = startParts.getOrNull(0)?.toIntOrNull() ?: 8
+                    val startM = startParts.getOrNull(1)?.toIntOrNull() ?: 0
+                    val endParts = period.end.split(":")
+                    val endH = endParts.getOrNull(0)?.toIntOrNull() ?: 8
+                    val endM = endParts.getOrNull(1)?.toIntOrNull() ?: 45
+                    val startInteraction = remember { MutableInteractionSource() }
+                    val endInteraction = remember { MutableInteractionSource() }
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(start = AppSpacing.cardInner, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            stringResource(R.string.settings_period_index, idx + 1),
+                            style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(44.dp), fontWeight = FontWeight.Medium
+                        )
+                        Box(
+                            modifier = Modifier
+                                .pressScale(startInteraction, 0.95f)
+                                .clip(AppShapes.small)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable(
+                                    interactionSource = startInteraction,
+                                    indication = null,
+                                    enabled = readOnlyMessage == null
+                                ) { showStartPicker = true }
+                                .heightIn(min = AppSizes.compactControl)
+                                .padding(horizontal = AppSpacing.md, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(period.start, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        }
+                        Text(" ～ ", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Box(
+                            modifier = Modifier
+                                .pressScale(endInteraction, 0.95f)
+                                .clip(AppShapes.small)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable(
+                                    interactionSource = endInteraction,
+                                    indication = null,
+                                    enabled = readOnlyMessage == null
+                                ) { showEndPicker = true }
+                                .heightIn(min = AppSizes.compactControl)
+                                .padding(horizontal = AppSpacing.md, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(period.end, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        if (periodCount > 1) {
+                            IconButton(modifier = Modifier.size(36.dp), enabled = readOnlyMessage == null, onClick = {
+                                val np = table.periods.toMutableList()
+                                np.removeAt(idx)
+                                onSaveTable(table.copy(periods = np))
+                            }) {
+                                Icon(Icons.Rounded.RemoveCircleOutline, stringResource(R.string.settings_delete), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                    if (showStartPicker) {
+                        AppTimePickerSheet(
+                            onDismiss = { showStartPicker = false },
+                            onConfirm = { hour, minute ->
+                                val newTime = "%02d:%02d".format(hour, minute)
+                                val np = table.periods.toMutableList()
+                                np[idx] = PeriodTime(newTime, period.end)
+                                onSaveTable(table.copy(periods = np))
+                            },
+                            initialHour = startH,
+                            initialMinute = startM,
+                            title = stringResource(R.string.settings_time_picker_title),
+                            confirmLabel = stringResource(R.string.settings_confirm),
+                            cancelLabel = stringResource(R.string.settings_cancel)
+                        )
+                    }
+                    if (showEndPicker) {
+                        AppTimePickerSheet(
+                            onDismiss = { showEndPicker = false },
+                            onConfirm = { hour, minute ->
+                                val newTime = "%02d:%02d".format(hour, minute)
+                                val np = table.periods.toMutableList()
+                                np[idx] = PeriodTime(period.start, newTime)
+                                onSaveTable(table.copy(periods = np))
+                            },
+                            initialHour = endH,
+                            initialMinute = endM,
+                            title = stringResource(R.string.settings_time_picker_title),
+                            confirmLabel = stringResource(R.string.settings_confirm),
+                            cancelLabel = stringResource(R.string.settings_cancel)
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.cardInner, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(enabled = readOnlyMessage == null, onClick = {
+                    val last = table.periods.lastOrNull()
+                    val startMinute = if (last != null) {
+                        val p = last.end.split(":")
+                        val h = p.getOrNull(0)?.toIntOrNull() ?: 22
+                        val m = p.getOrNull(1)?.toIntOrNull() ?: 0
+                        h * 60 + m + 10
+                    } else 8 * 60
+                    val endMinute = startMinute + 45
+                    if (endMinute > 23 * 60 + 59) {
+                        Toast.makeText(context, context.getString(R.string.settings_period_time_exceeds), Toast.LENGTH_SHORT).show()
+                    } else {
+                        val ns = "%02d:%02d".format(startMinute / 60, startMinute % 60)
+                        val ne = "%02d:%02d".format(endMinute / 60, endMinute % 60)
+                        val np = table.periods.toMutableList()
+                        np.add(PeriodTime(ns, ne))
+                        onSaveTable(table.copy(periods = np))
+                    }
+                }, modifier = Modifier.weight(1f).height(AppSizes.compactControl),
+                    contentPadding = PaddingValues(horizontal = 6.dp)) {
+                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.settings_add_period), style = MaterialTheme.typography.labelLarge)
+                }
+                OutlinedButton(
+                    enabled = readOnlyMessage == null,
+                    onClick = { onSaveTable(table.copy(periods = TableData.defaultPeriods())) },
+                    modifier = Modifier.weight(1f).height(AppSizes.compactControl),
+                    contentPadding = PaddingValues(horizontal = 6.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                    Icon(Icons.Rounded.Restore, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.settings_restore_default), style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
     }
 }

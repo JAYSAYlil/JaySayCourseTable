@@ -156,7 +156,7 @@ object DiagnosticsReportGenerator {
     }
 
     private fun String.safeVersion(): String =
-        replace(Regex("[^A-Za-z0-9._+\\-]"), "_").take(64).ifBlank { "unknown" }
+        replace(UNSAFE_VERSION_CHAR_PATTERN, "_").take(64).ifBlank { "unknown" }
 
     private class AnomalyAccumulator(
         var invalidDay: Int = 0,
@@ -192,5 +192,6 @@ object DiagnosticsReportGenerator {
         )
     }
 
+    private val UNSAFE_VERSION_CHAR_PATTERN = Regex("[^A-Za-z0-9._+\\-]")
     private val TIME_PATTERN = Regex("^(?:[01]\\d|2[0-3]):[0-5]\\d$")
 }

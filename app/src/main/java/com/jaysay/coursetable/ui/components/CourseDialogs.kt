@@ -435,7 +435,8 @@ internal fun PasteImportDialog(
                 val result = if (mappingMode) {
                     val required = listOf(nameColumn, dayColumn, periodColumn, weekColumn)
                         .mapNotNull(String::toIntOrNull)
-                    if (required.size != 4 || required.any { it <= 0 }) {
+                    if (required.size != 4 || required.any { it !in 1..50 } ||
+                        listOf(teacherColumn, roomColumn).any { it.isNotEmpty() && it.toIntOrNull() !in 0..50 }) {
                         onParseFailed(columnIndexInvalidMessage)
                         return@TextButton
                     }

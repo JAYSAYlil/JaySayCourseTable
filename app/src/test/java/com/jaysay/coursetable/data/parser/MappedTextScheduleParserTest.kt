@@ -33,4 +33,22 @@ class MappedTextScheduleParserTest {
         assertTrue(result.courses.isEmpty())
         assertEquals(2, result.errors.size)
     }
+
+    @Test fun invalidColumnAndOverflowAreReportedWithoutDroppingGoodRows() {
+        val map = TextColumnMapping(0,1,2,3)
+        val text = "坏行|周一|12345678901|1\n课程|周一|1-2|1"
+        for (column in listOf(-1,50)) assertTrue(MappedTextScheduleParser.parse(text, map.copy(teacher = column), 20).errors.isNotEmpty())
+        val result = MappedTextScheduleParser.parse(text, map, 20)
+        assertEquals(1, result.errors.size)
+        assertEquals("课程", result.courses.single().courseName)
+    }
+
+    @Test fun tabBoundariesPreserveEmptyColumnsAndAmbiguousWeekdaysAreRejected() {
+        val result = MappedTextScheduleParser.parse(
+            "\t物理\t星期二\t1-2节\t1-8周\t\n\t数学\t周一/周二\t3节\t1周\t",
+            TextColumnMapping(1, 2, 3, 4, teacher = 0, classroom = 5), 20
+        )
+        assertEquals("物理", result.courses.single().courseName)
+        assertEquals(1, result.errors.size)
+    }
 }
