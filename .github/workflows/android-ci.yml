@@ -39,7 +39,9 @@ jobs:
           mkdir -p app/build/engine
           rustc --edition=2021 --crate-type=staticlib -Cpanic=abort -Copt-level=z -Clto=fat -Ccodegen-units=1 offline-import/src/lib.rs -o app/build/engine/libgrid.a
           cc -shared -fPIC -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" offline-import/bridge.c app/build/engine/libgrid.a -o app/build/engine/liboffline_grid.so
-          sdkmanager "ndk;28.2.13676358"
+          SDKMANAGER="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "ndk;28.2.13676358"
       - name: Docs version sync check
         # 发版时文档必须与 build.gradle.kts 同步（README/维护文档/开发状态/CHANGELOG），
         # 缺一不可，防止公开仓库的版本信息与实际安装包脱节。
@@ -105,7 +107,9 @@ jobs:
       - name: Prepare Android grid engine
         run: |
           rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
-          sdkmanager "ndk;28.2.13676358"
+          SDKMANAGER="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "ndk;28.2.13676358"
       - name: Run API 34 instrumentation tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
